@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use super::types::AppState;
 use crate::cli::kraken::{get_ticker, get_balance, get_status};
+use crate::dsl::Strategy;
 
 // Make this public for testing
 pub async fn handle_client_message(state: &Arc<AppState>, client_id: &str, message: &str) {
@@ -35,11 +36,39 @@ pub async fn handle_client_message(state: &Arc<AppState>, client_id: &str, messa
             handle_get_status(state, client_id).await;
         }
         
-        _ => {
-            log::warn!("Unknown message type from {}: {:?}", client_id, msg_type);
+        Some("add_strategy") => {
+            handle_add_strategy(state, client_id, &parsed).await;
+        }
+        
+        Some("remove_strategy") => {
+            handle_remove_strategy(state, client_id, &parsed).await;
+        }
+        
+        Some("list_strategies") => {
+            handle_list_strategies(state, client_id).await;
+        }
+        
+        Some("trigger_strategy") => {
+            handle_trigger_strategy(state, client_id, &parsed).await;
+        }
+        
+        Some("get_strategy") => {
+            handle_get_strategy(state, client_id, &parsed).await;
+        }
+        
+        Some(unknown) => {
+            log::warn!("Unknown message type from {}: {}", client_id, unknown);
             state.send_to_client(client_id, serde_json::json!({
                 "type": "error",
-                "message": format!("Unknown message type: {:?}", msg_type)
+                "message": format!("Unknown message type: {}", unknown)
+            }).to_string()).await;
+        }
+        
+        None => {
+            log::warn!("Message without type field from {}", client_id);
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": "Missing 'type' field in message"
             }).to_string()).await;
         }
     }
@@ -102,6 +131,139 @@ async fn handle_get_status(state: &Arc<AppState>, client_id: &str) {
             state.send_to_client(client_id, serde_json::json!({
                 "type": "error",
                 "message": format!("Failed to get status: {}", e)
+            }).to_string()).await;
+        }
+    }
+}
+
+// DSL Handlers
+async fn handle_add_strategy(state: &Arc<AppState>, client_id: &str, parsed: &serde_json::Value) {
+    let strategy_json = match parsed.get("strategy") {
+        Some(s) => s,
+        None => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": "Missing 'strategy' field"
+            }).to_string()).await;
+            return;
+        }
+    };
+    
+    let strategy: Result<Strategy, _> = serde_json::from_value(strategy_json.clone());
+    let strategy = match strategy {
+        Ok(s) => s,
+        Err(e) => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": format!("Invalid strategy JSON: {}", e)
+            }).to_string()).await;
+            return;
+        }
+    };
+    
+    match state.scheduler.add_strategy(strategy.clone()).await {
+        Ok(_) => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "strategy_added",
+                "name": strategy.name
+            }).to_string()).await;
+        }
+        Err(e) => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": format!("Failed to add strategy: {}", e)
+            }).to_string()).await;
+        }
+    }
+}
+
+async fn handle_remove_strategy(state: &Arc<AppState>, client_id: &str, parsed: &serde_json::Value) {
+    let name = match parsed.get("name").and_then(|n| n.as_str()) {
+        Some(n) => n,
+        None => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": "Missing 'name' field"
+            }).to_string()).await;
+            return;
+        }
+    };
+    
+    match state.scheduler.remove_strategy(name).await {
+        Ok(_) => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "strategy_removed",
+                "name": name
+            }).to_string()).await;
+        }
+        Err(e) => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": format!("Failed to remove strategy: {}", e)
+            }).to_string()).await;
+        }
+    }
+}
+
+async fn handle_list_strategies(state: &Arc<AppState>, client_id: &str) {
+    let strategies = state.scheduler.list_strategies().await;
+    state.send_to_client(client_id, serde_json::json!({
+        "type": "strategy_list",
+        "strategies": strategies
+    }).to_string()).await;
+}
+
+async fn handle_trigger_strategy(state: &Arc<AppState>, client_id: &str, parsed: &serde_json::Value) {
+    let name = match parsed.get("name").and_then(|n| n.as_str()) {
+        Some(n) => n,
+        None => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": "Missing 'name' field"
+            }).to_string()).await;
+            return;
+        }
+    };
+    
+    match state.scheduler.trigger_strategy_now(name).await {
+        Ok(_) => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "strategy_triggered",
+                "name": name
+            }).to_string()).await;
+        }
+        Err(e) => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": format!("Failed to trigger strategy: {}", e)
+            }).to_string()).await;
+        }
+    }
+}
+
+async fn handle_get_strategy(state: &Arc<AppState>, client_id: &str, parsed: &serde_json::Value) {
+    let name = match parsed.get("name").and_then(|n| n.as_str()) {
+        Some(n) => n,
+        None => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": "Missing 'name' field"
+            }).to_string()).await;
+            return;
+        }
+    };
+    
+    match state.scheduler.get_strategy(name).await {
+        Some(strategy) => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "strategy_details",
+                "strategy": strategy
+            }).to_string()).await;
+        }
+        None => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": format!("Strategy '{}' not found", name)
             }).to_string()).await;
         }
     }

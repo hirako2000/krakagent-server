@@ -1,19 +1,28 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::{Mutex, mpsc};
+use tokio::sync::{broadcast, Mutex, mpsc};
 use tokio_tungstenite::tungstenite::Message;
+use crate::dsl::StrategyScheduler;
+use sqlx::sqlite::SqlitePool;
 
 pub type ClientMap = Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Message>>>>;
 
 #[derive(Clone)]
 pub struct AppState {
     clients: ClientMap,
+    pub scheduler: Arc<StrategyScheduler>,
+    pub event_tx: Arc<broadcast::Sender<String>>,
 }
 
 impl AppState {
-    pub fn new() -> Self {
+    pub async fn new(pool: SqlitePool) -> Self {
+        let (tx, _) = broadcast::channel(100);
+        let event_tx = Arc::new(tx);
+        
         Self {
             clients: Arc::new(Mutex::new(HashMap::new())),
+            scheduler: Arc::new(StrategyScheduler::new(pool, event_tx.clone()).await),
+            event_tx,
         }
     }
     
@@ -39,5 +48,21 @@ impl AppState {
         for (_, sender) in clients.iter() {
             let _ = sender.send(Message::Text(message.clone().into()));
         }
+    }
+    
+    // Forward strategy events to all connected clients
+    pub fn start_event_forwarding(&self) {
+        let event_tx = self.event_tx.clone();
+        let clients = self.clients.clone();
+        
+        tokio::spawn(async move {
+            let mut rx = event_tx.subscribe();
+            while let Ok(event) = rx.recv().await {
+                let clients_guard = clients.lock().await;
+                for (_, sender) in clients_guard.iter() {
+                    let _ = sender.send(Message::Text(event.clone().into()));
+                }
+            }
+        });
     }
 }

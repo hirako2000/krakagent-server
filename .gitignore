@@ -1,1 +1,26 @@
+# rust clutter
 /target
+
+# db
+
+strategies.db
+
+
+# potentially sensitive
+
+.env
+.env.prod
+.env.production
+.env.dev
+
+# OS and other clutter
+
+.DS_Store
+a.*
+all_*
+spit*
+
+
+
+
+

@@ -1,4 +1,5 @@
 use kraken_agent_server::config::Config;
+use kraken_agent_server::db;
 use kraken_agent_server::server::{AppState, WebSocketServer};
 use kraken_agent_server::server::start_ticker_broadcaster;
 use std::sync::Arc;
@@ -6,11 +7,21 @@ use tokio::net::TcpListener;
 
 #[tokio::main]
 async fn main() -> Result<(), anyhow::Error> {
-    env_logger::init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    
     log::info!("Starting Kraken Agent Server");
     
     let config = Config::from_env()?;
-    let state = Arc::new(AppState::new());
+
+    // Initialize database
+    let pool = db::create_pool("strategies.db").await?;
+    log::info!("Database initialized");
+    
+    // Create AppState with database pool
+    let state = Arc::new(AppState::new(pool).await);
+    
+    // Start event forwarding for strategy execution events
+    state.start_event_forwarding();
     
     // Start broadcaster for automatic ticker updates
     let broadcaster_state = Arc::clone(&state);
