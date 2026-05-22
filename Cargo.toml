@@ -1,0 +1,26 @@
+[package]
+name = "kraken-agent-server"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.102"
+chrono = "0.4.44"
+env_logger = "0.11.10"
+futures-util = "0.3.32"
+log = "0.4.29"
+rmcp = { version = "1.7.0", features = ["client", "transport-child-process"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+thiserror = "2.0.18"
+tokio = { version = "1.52.3", features = ["full", "test-util"] }
+tokio-tungstenite = "0.29.0"
+uuid = { version = "1.23.1", features = ["v4"] }
+
+[dev-dependencies]
+futures-test = "0.3.32"
+mockall = "0.14.0"
+pretty_assertions = "1.4.1"
+rand = "0.10.1"
+serial_test = "3.4.0"
+tempfile = "3.27.0"
