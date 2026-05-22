@@ -12,6 +12,7 @@ pub struct AppState {
     clients: ClientMap,
     pub scheduler: Arc<StrategyScheduler>,
     pub event_tx: Arc<broadcast::Sender<String>>,
+    pub pool: SqlitePool,  // Added for database access in handlers
 }
 
 impl AppState {
@@ -21,8 +22,9 @@ impl AppState {
         
         Self {
             clients: Arc::new(Mutex::new(HashMap::new())),
-            scheduler: Arc::new(StrategyScheduler::new(pool, event_tx.clone()).await),
+            scheduler: Arc::new(StrategyScheduler::new(pool.clone(), event_tx.clone()).await),
             event_tx,
+            pool,
         }
     }
     

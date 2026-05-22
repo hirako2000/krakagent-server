@@ -2,6 +2,12 @@ use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
 use anyhow::Result;
 
 pub mod strategy_repository;
+pub mod execution_log_repository;
+pub mod execution_log_service;
+
+pub use strategy_repository::StrategyRepository;
+pub use execution_log_repository::ExecutionLogRepository;
+pub use execution_log_service::ExecutionLogService;
 
 pub async fn create_pool(database_url: &str) -> Result<SqlitePool> {
     // Get absolute path
@@ -17,7 +23,7 @@ pub async fn create_pool(database_url: &str) -> Result<SqlitePool> {
     println!("Connection string: {}", connection_string);
     
     let pool = SqlitePoolOptions::new()
-        .max_connections(1)
+        .max_connections(5)
         .connect(&connection_string)
         .await?;
     
@@ -26,13 +32,45 @@ pub async fn create_pool(database_url: &str) -> Result<SqlitePool> {
     // Run migrations
     sqlx::query(
         r#"
+        -- Strategies table with soft delete
         CREATE TABLE IF NOT EXISTS strategies (
-            name TEXT PRIMARY KEY,
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL,
             schedule TEXT NOT NULL,
             definition TEXT NOT NULL,
             created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        )
+            updated_at TEXT NOT NULL,
+            deleted_at TEXT
+        );
+        
+        -- Create unique index for active strategies only
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_active_strategies_name 
+        ON strategies(name) WHERE deleted_at IS NULL;
+        
+        -- Execution logs table
+        CREATE TABLE IF NOT EXISTS execution_logs (
+            id TEXT PRIMARY KEY,
+            strategy_id TEXT NOT NULL,
+            strategy_name TEXT NOT NULL,
+            execution_id TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            step_index INTEGER,
+            total_steps INTEGER,
+            description TEXT,
+            status TEXT,
+            error TEXT,
+            duration_ms INTEGER,
+            schedule TEXT,
+            raw_data TEXT,
+            created_at TEXT NOT NULL
+        );
+        
+        -- Indexes for performance
+        CREATE INDEX IF NOT EXISTS idx_execution_logs_strategy_id ON execution_logs(strategy_id);
+        CREATE INDEX IF NOT EXISTS idx_execution_logs_execution_id ON execution_logs(execution_id);
+        CREATE INDEX IF NOT EXISTS idx_execution_logs_created_at ON execution_logs(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_execution_logs_strategy_name ON execution_logs(strategy_name);
         "#,
     )
     .execute(&pool)

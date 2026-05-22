@@ -1,5 +1,6 @@
 use kraken_agent_server::config::Config;
 use kraken_agent_server::db;
+use kraken_agent_server::db::{StrategyRepository, ExecutionLogService};
 use kraken_agent_server::server::{AppState, WebSocketServer};
 use kraken_agent_server::server::start_ticker_broadcaster;
 use std::sync::Arc;
@@ -17,10 +18,17 @@ async fn main() -> Result<(), anyhow::Error> {
     let pool = db::create_pool("strategies.db").await?;
     log::info!("Database initialized");
     
+    // Create repositories and services
+    let strategy_repo = Arc::new(StrategyRepository::new(pool.clone()));
+    let log_service = ExecutionLogService::new(pool.clone(), strategy_repo);
+    
     // Create AppState with database pool
     let state = Arc::new(AppState::new(pool).await);
     
-    // Start event forwarding for strategy execution events
+    // Start execution log service (listens to broadcast events)
+    log_service.start_listening(state.event_tx.clone()).await;
+    
+    // Start event forwarding for WebSocket clients
     state.start_event_forwarding();
     
     // Start broadcaster for automatic ticker updates

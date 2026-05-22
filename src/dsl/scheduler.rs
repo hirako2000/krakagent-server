@@ -25,10 +25,12 @@ impl StrategyScheduler {
 
         // Load existing strategies from database
         let store = Arc::new(Mutex::new(StrategyStore::new()));
-        if let Ok(strategies) = repository.find_all().await {
+        if let Ok(stored_strategies) = repository.find_all_active().await {
             let mut store_guard = store.lock().await;
-            for strategy in strategies {
-                let _ = store_guard.add(strategy.clone());
+            for stored in stored_strategies {
+                if let Ok(strategy) = serde_json::from_str::<Strategy>(&stored.definition) {
+                    let _ = store_guard.add(strategy);
+                }
             }
         }
 
@@ -65,8 +67,9 @@ impl StrategyScheduler {
             strategy.name, schedule_str
         );
 
-        // Save to database first
-        self.repository.save(&strategy).await?;
+        // Save to database first (this creates the UUID)
+        let strategy_id = self.repository.save(&strategy).await?;
+        println!("[DEBUG] Strategy saved with ID: {}", strategy_id);
 
         // Add to in-memory store
         {
@@ -123,7 +126,7 @@ impl StrategyScheduler {
                         tokio::time::sleep(duration_until_next).await;
 
                         println!("[DEBUG] Executing strategy: {}", strategy_name);
-                        let strategy_to_run = match repository.find_by_name(&strategy_name).await {
+                        let stored_strategy = match repository.find_by_name(&strategy_name).await {
                             Ok(Some(s)) => s,
                             Ok(None) => {
                                 println!(
@@ -141,9 +144,14 @@ impl StrategyScheduler {
                             }
                         };
 
-                        let mut executor = Executor::with_broadcaster(broadcaster.clone());
-                        if let Err(e) = executor.execute_strategy(&strategy_to_run) {
-                            println!("[DEBUG] Failed to execute: {}", e);
+                        // Convert StoredStrategy to Strategy
+                        if let Ok(strategy_to_run) = serde_json::from_str::<Strategy>(&stored_strategy.definition) {
+                            let mut executor = Executor::with_broadcaster(broadcaster.clone());
+                            if let Err(e) = executor.execute_strategy(&strategy_to_run) {
+                                println!("[DEBUG] Failed to execute: {}", e);
+                            }
+                        } else {
+                            println!("[DEBUG] Failed to deserialize strategy: {}", strategy_name);
                         }
                     }
                     None => {
@@ -184,8 +192,11 @@ impl StrategyScheduler {
     }
 
     pub async fn remove_strategy(&self, name: &str) -> Result<()> {
-        // Delete from database
-        self.repository.delete(name).await?;
+        // First find the strategy by name to get its ID
+        if let Some(stored) = self.repository.find_by_name(name).await? {
+            // Soft delete from database
+            self.repository.soft_delete(&stored.id).await?;
+        }
 
         // Remove from in-memory store
         {
@@ -216,8 +227,14 @@ impl StrategyScheduler {
             }
         }
 
-        // Fallback to database
-        self.repository.find_by_name(name).await.ok().flatten()
+        // Fallback to database - convert StoredStrategy to Strategy
+        if let Ok(Some(stored)) = self.repository.find_by_name(name).await {
+            if let Ok(strategy) = serde_json::from_str::<Strategy>(&stored.definition) {
+                return Some(strategy);
+            }
+        }
+        
+        None
     }
 
     pub async fn trigger_strategy_now(&self, name: &str) -> Result<()> {

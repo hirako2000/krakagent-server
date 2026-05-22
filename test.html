@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Kraken Agent</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .fade-in {
+            animation: fadeIn 0.3s;
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+            }
+            to {
+                opacity: 1;
+            }
+        }
+
+        pre {
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+
+        .log-area {
+            height: 400px;
+            overflow-y: auto;
+            font-family: monospace;
+            font-size: 12px;
+        }
+    </style>
+</head>
+
+<body class="bg-gray-900 text-gray-100 font-mono">
+    <div class="max-w-6xl mx-auto p-4">
+        <!-- Header -->
+        <div class="mb-6">
+            <h1 class="text-3xl font-bold text-green-500">🦑 Kraken Agent</h1>
+            <div class="flex items-center gap-2 mt-2 text-sm text-gray-400">
+                <span id="connectionStatus" class="w-2 h-2 rounded-full bg-red-500"></span>
+                <span>WebSocket Control Panel</span>
+            </div>
+        </div>
+
+        <!-- Tabs -->
+        <div class="flex gap-1 border-b border-gray-700 mb-4">
+            <button onclick="switchTab('balance')" class="tab-btn px-4 py-2 rounded-t-lg bg-gray-800 text-green-500">💰 Balance</button>
+            <button onclick="switchTab('ticker')" class="tab-btn px-4 py-2 rounded-t-lg text-gray-400 hover:text-gray-200">📊 Ticker</button>
+            <button onclick="switchTab('strategies')" class="tab-btn px-4 py-2 rounded-t-lg text-gray-400 hover:text-gray-200">⚙️ Strategies</button>
+        </div>
+
+        <!-- Balance Tab -->
+        <div id="balanceTab" class="tab-content">
+            <div class="bg-gray-800 rounded-lg p-4 mb-4">
+                <h3 class="text-lg font-bold text-green-500 mb-3">Account</h3>
+                <div class="flex gap-2 mb-4">
+                    <button onclick="getBalance()" class="bg-gray-700 px-4 py-2 rounded hover:bg-gray-600">Get Balance</button>
+                    <button onclick="getStatus()" class="bg-gray-700 px-4 py-2 rounded hover:bg-gray-600">Get P&L</button>
+                    <button onclick="clearLog('balance')" class="bg-red-700 px-4 py-2 rounded hover:bg-red-600 text-sm">Clear Log</button>
+                </div>
+                <div class="bg-gray-900 rounded p-3">
+                    <div class="text-xs text-gray-500 mb-2">Response Log:</div>
+                    <pre id="balanceLog" class="log-area bg-gray-950 p-2 rounded overflow-auto">Waiting for responses...</pre>
+                </div>
+            </div>
+        </div>
+
+        <!-- Ticker Tab -->
+        <div id="tickerTab" class="tab-content hidden">
+            <div class="bg-gray-800 rounded-lg p-4 mb-4">
+                <h3 class="text-lg font-bold text-green-500 mb-3">Market Data</h3>
+                <input type="text" id="tickerPair" value="BTC/USD" class="bg-gray-700 px-3 py-2 rounded w-full mb-3">
+                <div class="flex gap-2 mb-4">
+                    <button onclick="getTicker()" class="bg-gray-700 px-4 py-2 rounded hover:bg-gray-600">Get Ticker</button>
+                    <button onclick="clearLog('ticker')" class="bg-red-700 px-4 py-2 rounded hover:bg-red-600 text-sm">Clear Log</button>
+                </div>
+                <div class="bg-gray-900 rounded p-3">
+                    <div class="text-xs text-gray-500 mb-2">Response Log:</div>
+                    <pre id="tickerLog" class="log-area bg-gray-950 p-2 rounded overflow-auto">Waiting for responses...</pre>
+                </div>
+            </div>
+        </div>
+
+        <!-- Strategies Tab -->
+        <div id="strategiesTab" class="tab-content hidden">
+            <div class="bg-gray-800 rounded-lg p-4 mb-4">
+                <h3 class="text-lg font-bold text-green-500 mb-3">Manage</h3>
+                <div class="flex flex-wrap gap-2 mb-4">
+                    <button onclick="listStrategies()" class="bg-gray-700 px-3 py-1.5 rounded text-sm hover:bg-gray-600">📋 List</button>
+                    <button onclick="toggleForm('add')" class="bg-gray-700 px-3 py-1.5 rounded text-sm hover:bg-gray-600">➕ Add</button>
+                    <button onclick="toggleForm('trigger')" class="bg-gray-700 px-3 py-1.5 rounded text-sm hover:bg-gray-600">▶️ Trigger</button>
+                    <button onclick="toggleForm('remove')" class="bg-gray-700 px-3 py-1.5 rounded text-sm hover:bg-gray-600">❌ Remove</button>
+                    <button onclick="clearLog('strategies')" class="bg-red-700 px-3 py-1.5 rounded text-sm hover:bg-red-600">Clear Log</button>
+                </div>
+
+                <!-- Add Form -->
+                <div id="addForm" class="hidden mb-4 p-4 bg-gray-900 rounded">
+                    <input type="text" id="strategyName" placeholder="Strategy name" class="w-full bg-gray-800 px-3 py-2 rounded mb-2">
+                    <input type="text" id="strategyDescription" placeholder="Strategy description (required)" class="w-full bg-gray-800 px-3 py-2 rounded mb-2">
+                    <select id="strategySchedule" class="w-full bg-gray-800 px-3 py-2 rounded mb-2">
+                        <option value="every_1_minute">Every 1 minute</option>
+                        <option value="every_5_minutes">Every 5 minutes</option>
+                        <option value="every_10_minutes">Every 10 minutes</option>
+                        <option value="every_30_minutes">Every 30 minutes</option>
+                        <option value="every_hour">Every hour</option>
+                        <option value="every_day">Every day</option>
+                        <option value="every_week">Every week</option>
+                    </select>
+                    <textarea id="strategyDefinition" rows="8" placeholder="Strategy JSON (steps only)" class="w-full bg-gray-800 px-3 py-2 rounded mb-2 font-mono text-sm"></textarea>
+                    <div class="flex gap-2">
+                        <button onclick="addStrategy()" class="bg-green-600 px-4 py-2 rounded hover:bg-green-700">Save</button>
+                        <button onclick="toggleForm(null)" class="bg-gray-700 px-4 py-2 rounded hover:bg-gray-600">Cancel</button>
+                    </div>
+                    <div class="mt-2 text-xs text-gray-500">
+                        <button onclick="loadExample('simple')" class="text-blue-400 mr-2">📝 Simple Ticker</button>
+                        <button onclick="loadExample('alert')" class="text-blue-400 mr-2">🔔 Price Alert</button>
+                        <button onclick="loadExample('buybtc')" class="text-blue-400">💰 Buy BTC on Dip</button>
+                    </div>
+                </div>
+
+                <!-- Trigger Form -->
+                <div id="triggerForm" class="hidden mb-4 p-4 bg-gray-900 rounded">
+                    <input type="text" id="triggerStrategyName" placeholder="Strategy name" class="w-full bg-gray-800 px-3 py-2 rounded mb-2">
+                    <div class="flex gap-2">
+                        <button onclick="triggerStrategy()" class="bg-green-600 px-4 py-2 rounded hover:bg-green-700">Execute</button>
+                        <button onclick="toggleForm(null)" class="bg-gray-700 px-4 py-2 rounded hover:bg-gray-600">Cancel</button>
+                    </div>
+                </div>
+
+                <!-- Remove Form -->
+                <div id="removeForm" class="hidden mb-4 p-4 bg-gray-900 rounded">
+                    <input type="text" id="removeStrategyName" placeholder="Strategy name" class="w-full bg-gray-800 px-3 py-2 rounded mb-2">
+                    <div class="flex gap-2">
+                        <button onclick="removeStrategy()" class="bg-red-600 px-4 py-2 rounded hover:bg-red-700">Delete</button>
+                        <button onclick="toggleForm(null)" class="bg-gray-700 px-4 py-2 rounded hover:bg-gray-600">Cancel</button>
+                    </div>
+                </div>
+
+                <!-- Strategy List -->
+                <div id="strategyList" class="text-sm mb-4">
+                    <em class="text-gray-500">Click "List" to see strategies</em>
+                </div>
+
+                <!-- Strategies Log -->
+                <div class="bg-gray-900 rounded p-3">
+                    <div class="text-xs text-gray-500 mb-2">Response Log:</div>
+                    <pre id="strategiesLog" class="log-area bg-gray-950 p-2 rounded overflow-auto">Waiting for responses...</pre>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const ws = new WebSocket('ws://localhost:8080');
+        const statusDot = document.getElementById('connectionStatus');
+
+        // Log storage for each tab
+        const logs = {
+            balance: [],
+            ticker: [],
+            strategies: []
+        };
+
+        let activeTab = 'balance';
+
+        function updateLog(tab, data) {
+            const timestamp = new Date().toLocaleTimeString();
+            const text = `[${timestamp}] ${JSON.stringify(data, null, 2)}`;
+            logs[tab].unshift(text);
+            if (logs[tab].length > 50) logs[tab].pop();
+
+            const logElement = document.getElementById(`${tab}Log`);
+            if (logElement) {
+                logElement.textContent = logs[tab].join('\n\n') || 'No logs yet';
+            }
+        }
+
+        function clearLog(tab) {
+            logs[tab] = [];
+            const logElement = document.getElementById(`${tab}Log`);
+            if (logElement) logElement.textContent = 'Log cleared';
+            showNotification(`Cleared ${tab} log`);
+        }
+
+        function switchTab(tab) {
+            activeTab = tab;
+            document.querySelectorAll('.tab-content').forEach(t => t.classList.add('hidden'));
+            document.getElementById(`${tab}Tab`).classList.remove('hidden');
+            document.querySelectorAll('.tab-btn').forEach(btn => {
+                btn.classList.remove('bg-gray-800', 'text-green-500');
+                btn.classList.add('text-gray-400');
+            });
+            event.target.classList.add('bg-gray-800', 'text-green-500');
+            event.target.classList.remove('text-gray-400');
+            if (tab === 'strategies') listStrategies();
+        }
+
+        function toggleForm(type) {
+            document.getElementById('addForm').classList.add('hidden');
+            document.getElementById('triggerForm').classList.add('hidden');
+            document.getElementById('removeForm').classList.add('hidden');
+            if (type === 'add') document.getElementById('addForm').classList.remove('hidden');
+            if (type === 'trigger') document.getElementById('triggerForm').classList.remove('hidden');
+            if (type === 'remove') document.getElementById('removeForm').classList.remove('hidden');
+        }
+
+        function showNotification(msg, isError = false) {
+            const div = document.createElement('div');
+            div.className = `fixed bottom-4 right-4 px-4 py-2 rounded text-white text-sm fade-in ${isError ? 'bg-red-600' : 'bg-green-600'}`;
+            div.textContent = msg;
+            document.body.appendChild(div);
+            setTimeout(() => div.remove(), 3000);
+        }
+
+        // WebSocket events
+        ws.onopen = () => {
+            statusDot.className = 'w-2 h-2 rounded-full bg-green-500';
+            showNotification('Connected');
+        };
+
+        ws.onclose = () => {
+            statusDot.className = 'w-2 h-2 rounded-full bg-red-500';
+            showNotification('Disconnected', true);
+        };
+
+        ws.onerror = () => showNotification('WebSocket error', true);
+
+        ws.onmessage = (e) => {
+            try {
+                const data = JSON.parse(e.data);
+
+                // Route message to appropriate tab based on type
+                let targetTab = 'balance';
+                if (data.type === 'ticker') targetTab = 'ticker';
+                else if (data.type === 'balance') targetTab = 'balance';
+                else if (data.type === 'status') targetTab = 'balance';
+                else if (['strategy_list', 'strategy_details', 'strategy_added', 'strategy_removed', 'strategy_triggered', 
+                          'strategy_start', 'step_start', 'step_complete', 'strategy_complete'].includes(data.type)) {
+                    targetTab = 'strategies';
+                }
+
+                updateLog(targetTab, data);
+
+                // Handle strategy list display
+                if (data.type === 'strategy_list') {
+                    const container = document.getElementById('strategyList');
+                    if (!data.strategies?.length) {
+                        container.innerHTML = '<em class="text-gray-500">No strategies found</em>';
+                    } else {
+                        container.innerHTML = data.strategies.map(name => `
+                            <div onclick="getStrategyDetails('${name}')" class="bg-gray-900 p-2 mb-2 rounded cursor-pointer hover:bg-gray-800">
+                                <div class="font-bold text-green-500">📋 ${name}</div>
+                                <div class="text-xs text-gray-500">Click for details</div>
+                            </div>
+                        `).join('');
+                    }
+                }
+                else if (data.type === 'strategy_details') {
+                    const details = document.createElement('div');
+                    details.className = 'bg-gray-900 p-3 mb-3 rounded';
+                    details.innerHTML = `
+                        <div class="font-bold text-green-500">${data.strategy.name}</div>
+                        <div class="text-sm text-gray-400">📝 ${data.strategy.description || 'No description'}</div>
+                        <div class="text-sm">Schedule: ${data.strategy.schedule}</div>
+                        <div class="text-sm">Steps: ${data.strategy.steps.length}</div>
+                        <details class="mt-2"><summary>View JSON</summary><pre class="text-xs mt-2 p-2 bg-gray-800 rounded overflow-auto">${JSON.stringify(data.strategy, null, 2)}</pre></details>
+                    `;
+                    const strategyList = document.getElementById('strategyList');
+                    strategyList.prepend(details);
+                    setTimeout(() => {
+                        if (details.scrollIntoView) details.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    }, 100);
+                }
+                else if (data.type === 'strategy_added') {
+                    showNotification(`✅ Added "${data.name}"`);
+                    listStrategies();
+                    toggleForm(null);
+                }
+                else if (data.type === 'strategy_removed') {
+                    showNotification(`✅ Removed "${data.name}"`);
+                    listStrategies();
+                    toggleForm(null);
+                }
+                else if (data.type === 'strategy_triggered') {
+                    showNotification(`▶️ Triggered "${data.name}"`);
+                }
+                else if (data.type === 'strategy_start') {
+                    updateLog('strategies', { type: 'strategy_start', name: data.strategy, description: data.description });
+                }
+                else if (data.type === 'error') {
+                    showNotification(`❌ ${data.message}`, true);
+                }
+
+            } catch (err) {
+                updateLog(activeTab, e.data);
+            }
+        };
+
+        // API calls
+        function getBalance() {
+            ws.send(JSON.stringify({ type: "get_balance" }));
+            updateLog('balance', { sent: "get_balance" });
+            showNotification('Requesting balance...');
+        }
+
+        function getStatus() {
+            ws.send(JSON.stringify({ type: "get_status" }));
+            updateLog('balance', { sent: "get_status" });
+            showNotification('Requesting P&L...');
+        }
+
+        function getTicker() {
+            const pair = document.getElementById('tickerPair').value;
+            ws.send(JSON.stringify({ type: "get_ticker", pair }));
+            updateLog('ticker', { sent: "get_ticker", pair });
+            showNotification(`Requesting ${pair} ticker...`);
+        }
+
+        function listStrategies() {
+            ws.send(JSON.stringify({ type: "list_strategies" }));
+            updateLog('strategies', { sent: "list_strategies" });
+        }
+
+        function getStrategyDetails(name) {
+            ws.send(JSON.stringify({ type: "get_strategy", name }));
+            updateLog('strategies', { sent: "get_strategy", name });
+        }
+
+        function addStrategy() {
+            const name = document.getElementById('strategyName').value;
+            const description = document.getElementById('strategyDescription').value;
+            const schedule = document.getElementById('strategySchedule').value;
+            const def = document.getElementById('strategyDefinition').value;
+            
+            if (!name || !description || !def) { 
+                showNotification('Fill all fields (name, description, and JSON)', true); 
+                return; 
+            }
+            
+            try {
+                const steps = JSON.parse(def);
+                const strategy = { 
+                    name, 
+                    description,
+                    schedule, 
+                    steps: steps.steps || steps 
+                };
+                ws.send(JSON.stringify({ type: "add_strategy", strategy }));
+                updateLog('strategies', { sent: "add_strategy", name, description, schedule });
+                document.getElementById('strategyName').value = '';
+                document.getElementById('strategyDescription').value = '';
+                document.getElementById('strategyDefinition').value = '';
+            } catch (e) { 
+                showNotification(`Invalid JSON: ${e.message}`, true); 
+            }
+        }
+
+        function triggerStrategy() {
+            const name = document.getElementById('triggerStrategyName').value;
+            if (!name) { showNotification('Enter strategy name', true); return; }
+            ws.send(JSON.stringify({ type: "trigger_strategy", name }));
+            updateLog('strategies', { sent: "trigger_strategy", name });
+            document.getElementById('triggerStrategyName').value = '';
+            toggleForm(null);
+        }
+
+        function removeStrategy() {
+            const name = document.getElementById('removeStrategyName').value;
+            if (!name) { showNotification('Enter strategy name', true); return; }
+            if (confirm(`Delete "${name}"?`)) {
+                ws.send(JSON.stringify({ type: "remove_strategy", name }));
+                updateLog('strategies', { sent: "remove_strategy", name });
+            }
+            document.getElementById('removeStrategyName').value = '';
+        }
+
+        function loadExample(type) {
+            const examples = {
+                simple: {
+                    description: "Simple ticker fetch example",
+                    steps: [
+                        { type: "command", description: "Fetch BTC/USD ticker", command: ["kraken", "ticker", "BTC/USD", "-o", "json"], save_output_as: "ticker" }
+                    ]
+                },
+                alert: {
+                    description: "Alert when BTC price exceeds $50,000",
+                    steps: [
+                        { type: "command", description: "Fetch BTC price", command: ["kraken", "ticker", "BTC/USD", "-o", "json"], save_output_as: "ticker" },
+                        { type: "field", description: "Extract price", source: "ticker", path: ["BTC/USD", "c", "0"], save_as: "price" },
+                        { type: "conditional", description: "Check price threshold", condition: { type: "binary", left: "price", op: ">", right: 50000 }, 
+                          on_true: { type: "command", description: "Send alert", command: ["echo", "Price above $50000!"] } }
+                    ]
+                },
+                buybtc: {
+                    description: "Buy BTC when price drops below $80,000 (1% of balance)",
+                    steps: [
+                        { type: "command", description: "Fetch BTC price", command: ["kraken", "ticker", "BTC/USD", "-o", "json"], save_output_as: "ticker_data" },
+                        { type: "field", description: "Extract price", source: "ticker_data", path: ["BTC/USD", "c", "0"], save_as: "btc_price_str" },
+                        { type: "compute", description: "Convert to number", source: "btc_price_str", modifier: { op: "*", value: 1 }, save_as: "btc_price" },
+                        { type: "conditional", description: "Check if price is below $80,000", condition: { type: "binary", left: "btc_price", op: "<", right: 80000 },
+                          on_true: { type: "command", description: "Get balance", command: ["kraken", "paper", "balance", "-o", "json"] } },
+                        { type: "field", description: "Extract USD balance", source: "balance_data", path: ["balances", "USD", "available"], save_as: "usd_balance" },
+                        { type: "compute", description: "Calculate 1% in BTC", source: "usd_balance", modifier: { op: "*", value: 0.00000013 }, save_as: "btc_volume" },
+                        { type: "command", description: "Execute buy order", command: ["kraken", "paper", "buy", "BTC/USD", "$btc_volume", "-o", "json"], save_output_as: "order_result" }
+                    ]
+                }
+            };
+            
+            const example = examples[type];
+            if (example) {
+                document.getElementById('strategyDescription').value = example.description;
+                document.getElementById('strategyDefinition').value = JSON.stringify({ steps: example.steps }, null, 2);
+                showNotification(`Loaded ${type} example`);
+            }
+        }
+    </script>
+</body>
+
+</html>

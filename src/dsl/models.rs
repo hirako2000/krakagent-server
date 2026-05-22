@@ -7,6 +7,7 @@ use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Strategy {
+    pub id: Option<String>,  // UUID, None for new strategies
     pub name: String,
     pub description: String,
     pub schedule: String,

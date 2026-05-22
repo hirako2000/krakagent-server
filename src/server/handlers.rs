@@ -2,6 +2,7 @@ use std::sync::Arc;
 use super::types::AppState;
 use crate::cli::kraken::{get_ticker, get_balance, get_status};
 use crate::dsl::Strategy;
+use crate::db::execution_log_repository::ExecutionLogRepository;
 
 // Make this public for testing
 pub async fn handle_client_message(state: &Arc<AppState>, client_id: &str, message: &str) {
@@ -54,6 +55,10 @@ pub async fn handle_client_message(state: &Arc<AppState>, client_id: &str, messa
         
         Some("get_strategy") => {
             handle_get_strategy(state, client_id, &parsed).await;
+        }
+        
+        Some("get_execution_history") => {
+            handle_get_execution_history(state, client_id, &parsed).await;
         }
         
         Some(unknown) => {
@@ -264,6 +269,46 @@ async fn handle_get_strategy(state: &Arc<AppState>, client_id: &str, parsed: &se
             state.send_to_client(client_id, serde_json::json!({
                 "type": "error",
                 "message": format!("Strategy '{}' not found", name)
+            }).to_string()).await;
+        }
+    }
+}
+
+async fn handle_get_execution_history(state: &Arc<AppState>, client_id: &str, parsed: &serde_json::Value) {
+    let strategy_name = match parsed.get("strategy_name").and_then(|v| v.as_str()) {
+        Some(name) => name,
+        None => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": "Missing 'strategy_name' field"
+            }).to_string()).await;
+            return;
+        }
+    };
+    
+    let limit = parsed.get("limit").and_then(|v| v.as_i64()).unwrap_or(100) as i32;
+    
+    println!("\n========== EXECUTION HISTORY REQUEST ==========");
+    println!("Strategy name: '{}'", strategy_name);
+    println!("Limit: {}", limit);
+    println!("============================================\n");
+    
+    let log_repo = ExecutionLogRepository::new(state.pool.clone());
+    match log_repo.get_grouped_executions(strategy_name, Some(limit)).await {
+        Ok(executions) => {
+            println!("✅ Found {} grouped executions for '{}'", executions.len(), strategy_name);
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "execution_history",
+                "strategy_name": strategy_name,
+                "executions": executions
+            }).to_string()).await;
+        }
+        Err(e) => {
+            println!("❌ Error: {}", e);
+            log::error!("Failed to get execution history for {}: {}", strategy_name, e);
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": format!("Failed to get execution history: {}", e)
             }).to_string()).await;
         }
     }
