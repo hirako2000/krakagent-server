@@ -1,5 +1,6 @@
 use kraken_agent_server::server::AppState;
 use kraken_agent_server::server::handlers::handle_client_message;
+use kraken_agent_server::db;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -8,7 +9,8 @@ use tokio_tungstenite::tungstenite::Message;
 
 #[tokio::test]
 async fn test_handle_malformed_json() {
-    let state = Arc::new(AppState::new());
+    let pool = db::create_pool(":memory:").await.unwrap();
+    let state = Arc::new(AppState::new(pool).await);
     let (tx, mut rx) = mpsc::unbounded_channel();
     state.add_client("test_client".to_string(), tx).await;
     
@@ -24,7 +26,8 @@ async fn test_handle_malformed_json() {
 
 #[tokio::test]
 async fn test_handle_unknown_message_type() {
-    let state = Arc::new(AppState::new());
+    let pool = db::create_pool(":memory:").await.unwrap();
+    let state = Arc::new(AppState::new(pool).await);
     let (tx, mut rx) = mpsc::unbounded_channel();
     state.add_client("test_client".to_string(), tx).await;
     
@@ -48,7 +51,8 @@ async fn test_handle_unknown_message_type() {
 
 #[tokio::test]
 async fn test_handle_get_ticker_error() {
-    let state = Arc::new(AppState::new());
+    let pool = db::create_pool(":memory:").await.unwrap();
+    let state = Arc::new(AppState::new(pool).await);
     let (tx, mut rx) = mpsc::unbounded_channel();
     state.add_client("test_client".to_string(), tx).await;
     

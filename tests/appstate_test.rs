@@ -1,9 +1,11 @@
 use kraken_agent_server::server::AppState;
+use kraken_agent_server::db;
 use tokio::sync::mpsc;
 
 #[tokio::test]
 async fn test_appstate_new() {
-    let state = AppState::new();
+    let pool = db::create_pool(":memory:").await.unwrap();
+    let state = AppState::new(pool).await;
     // We can't directly access clients, but we can verify behavior
     // by adding and removing clients
     let (tx, _rx) = mpsc::unbounded_channel();
@@ -14,7 +16,8 @@ async fn test_appstate_new() {
 
 #[tokio::test]
 async fn test_add_and_remove_client() {
-    let state = AppState::new();
+    let pool = db::create_pool(":memory:").await.unwrap();
+    let state = AppState::new(pool).await;
     let (tx, _rx) = mpsc::unbounded_channel();
     
     // Add client - should succeed
@@ -29,7 +32,8 @@ async fn test_add_and_remove_client() {
 
 #[tokio::test]
 async fn test_send_to_client() {
-    let state = AppState::new();
+    let pool = db::create_pool(":memory:").await.unwrap();
+    let state = AppState::new(pool).await;
     let (tx, mut rx) = mpsc::unbounded_channel();
     
     state.add_client("test_client".to_string(), tx).await;
@@ -42,7 +46,8 @@ async fn test_send_to_client() {
 
 #[tokio::test]
 async fn test_broadcast() {
-    let state = AppState::new();
+    let pool = db::create_pool(":memory:").await.unwrap();
+    let state = AppState::new(pool).await;
     let (tx1, mut rx1) = mpsc::unbounded_channel();
     let (tx2, mut rx2) = mpsc::unbounded_channel();
     

@@ -2,14 +2,18 @@ use tokio::net::TcpListener;
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 use futures_util::{SinkExt, StreamExt};
 use kraken_agent_server::server::{AppState, WebSocketServer};
+use kraken_agent_server::db;
 use std::sync::Arc;
 
 #[tokio::test]
 async fn test_websocket_ping() {
+    // Setup database for testing
+    let pool = db::create_pool(":memory:").await.unwrap();
+    
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     
-    let state = Arc::new(AppState::new());
+    let state = Arc::new(AppState::new(pool).await);
     let server_handle = tokio::spawn(async move {
         WebSocketServer::new(state).run(listener).await.unwrap();
     });
@@ -43,10 +47,13 @@ async fn test_websocket_ping() {
 
 #[tokio::test]
 async fn test_get_ticker_request() {
+    // Setup database for testing
+    let pool = db::create_pool(":memory:").await.unwrap();
+    
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     
-    let state = Arc::new(AppState::new());
+    let state = Arc::new(AppState::new(pool).await);
     let server_handle = tokio::spawn(async move {
         WebSocketServer::new(state).run(listener).await.unwrap();
     });

@@ -1,13 +1,15 @@
 use kraken_agent_server::config::Config;
 use kraken_agent_server::server::AppState;
 use kraken_agent_server::server::start_ticker_broadcaster;
+use kraken_agent_server::db;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use tokio::time::Duration;
 
 #[tokio::test]
 async fn test_broadcaster_sends_messages() {
-    let state = Arc::new(AppState::new());
+    let pool = db::create_pool(":memory:").await.unwrap();
+    let state = Arc::new(AppState::new(pool).await);
     let (tx, mut rx) = mpsc::unbounded_channel();
     state.add_client("test_client".to_string(), tx).await;
     
