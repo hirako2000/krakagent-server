@@ -168,7 +168,7 @@ impl StrategyScheduler {
         Ok(())
     }
 
-    fn parse_schedule(schedule_str: &str) -> Schedule {
+    pub fn parse_schedule(schedule_str: &str) -> Schedule {
         match schedule_str {
             "every_1_minute" => Schedule::from_str("0 */1 * * * *").expect("valid cron"),
             "every_5_minutes" => Schedule::from_str("0 */5 * * * *").expect("valid cron"),

@@ -10,16 +10,22 @@ pub use execution_log_service::ExecutionLogService;
 pub use strategy_repository::StrategyRepository;
 
 pub async fn create_pool(database_url: &str) -> Result<SqlitePool> {
-    // Get absolute path
-    let current_dir = std::env::current_dir()?;
-    let db_path = current_dir.join(database_url);
-    let db_path_str = db_path.to_str().unwrap();
+    let connection_string = if database_url == ":memory:" {
+        // Use SQLite's in-memory database - no file created
+        // tests do that. prod creates a file.
+        "sqlite::memory:".to_string()
+    } else {
+        // For file-based databases, use absolute path
+        let current_dir = std::env::current_dir()?;
+        let db_path = current_dir.join(database_url);
+        let db_path_str = db_path.to_str().unwrap();
+        
+        println!("Current working directory: {:?}", current_dir);
+        println!("Attempting to open database at: {}", db_path_str);
+        
+        format!("sqlite://{}?mode=rwc", db_path_str)
+    };
 
-    println!("Current working directory: {:?}", current_dir);
-    println!("Attempting to open database at: {}", db_path_str);
-
-    // Use the absolute file URI format
-    let connection_string = format!("sqlite://{}?mode=rwc", db_path_str);
     println!("Connection string: {}", connection_string);
 
     let pool = SqlitePoolOptions::new()
@@ -76,6 +82,6 @@ pub async fn create_pool(database_url: &str) -> Result<SqlitePool> {
     )
     .execute(&pool)
     .await?;
-
+    
     Ok(pool)
 }

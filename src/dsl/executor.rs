@@ -6,6 +6,7 @@ use std::process::Command;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
+
 pub struct Executor {
     vars: HashMap<String, Value>,
     broadcaster: Option<Arc<broadcast::Sender<String>>>,
@@ -176,7 +177,7 @@ impl Executor {
         }
     }
 
-    fn execute_if(&mut self, if_step: &IfStep) -> Result<()> {
+    pub fn execute_if(&mut self, if_step: &IfStep) -> Result<()> {
         log::info!("⚖️ Evaluating condition for '{}'", if_step.save_output_as);
 
         let condition_result = self.evaluate_condition(&if_step.condition)?;
@@ -280,7 +281,7 @@ impl Executor {
         Ok(json)
     }
 
-    fn execute_first(&mut self, op: &FirstOp) -> Result<()> {
+    pub fn execute_first(&mut self, op: &FirstOp) -> Result<()> {
         log::info!("🔍 Getting first element from array '{}'", op.source);
 
         let source = self.get_var(&op.source)?;
@@ -299,7 +300,7 @@ impl Executor {
         Ok(())
     }
 
-    fn execute_last(&mut self, op: &LastOp) -> Result<()> {
+    pub fn execute_last(&mut self, op: &LastOp) -> Result<()> {
         log::info!("🔍 Getting last element from array '{}'", op.source);
 
         let source = self.get_var(&op.source)?;
@@ -318,7 +319,7 @@ impl Executor {
         Ok(())
     }
 
-    fn execute_field(&mut self, op: &FieldOp) -> Result<()> {
+    pub fn execute_field(&mut self, op: &FieldOp) -> Result<()> {
         log::info!(
             "🔍 Extracting field from '{}' with path: {:?}",
             op.source,
@@ -341,7 +342,7 @@ impl Executor {
         Ok(())
     }
 
-    fn execute_aggregate(&mut self, op: &AggregateOp) -> Result<()> {
+    pub fn execute_aggregate(&mut self, op: &AggregateOp) -> Result<()> {
         log::info!(
             "📊 Computing {} of field '{}' from array '{}'",
             op.agg,
@@ -404,7 +405,7 @@ impl Executor {
         Ok(())
     }
 
-    fn execute_compute(&mut self, op: &ComputeOp) -> Result<()> {
+    pub fn execute_compute(&mut self, op: &ComputeOp) -> Result<()> {
         log::info!(
             "🧮 Computing: {} {} {}",
             op.source,
@@ -462,7 +463,7 @@ impl Executor {
         }
     }
 
-    fn evaluate_binary(&mut self, binary: &BinaryCondition) -> Result<bool> {
+    pub fn evaluate_binary(&mut self, binary: &BinaryCondition) -> Result<bool> {
         let left = self.resolve_number(&binary.left)?;
 
         let right = match &binary.right {
@@ -530,7 +531,7 @@ impl Executor {
         ))
     }
 
-    fn get_var(&self, name: &str) -> Result<&Value> {
+    pub fn get_var(&self, name: &str) -> Result<&Value> {
         self.vars
             .get(name)
             .ok_or_else(|| anyhow!("Variable '{}' not found", name))
@@ -557,6 +558,10 @@ impl Executor {
         }
 
         Ok(expanded)
+    }
+
+    pub fn vars_mut(&mut self) -> &mut HashMap<String, Value> {
+        &mut self.vars
     }
 }
 
