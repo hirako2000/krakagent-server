@@ -131,16 +131,37 @@ pub async fn reset_paper_account(output_format: Option<&str>) -> Result<Value> {
 /// Execute any kraken CLI command and return output
 /// Supports both JSON and text output formats
 pub async fn execute_cli_command(command: &str, output_format: Option<&str>) -> Result<Value> {
-    let format = output_format.unwrap_or("json");
-    let args: Vec<&str> = command.split_whitespace().collect();
+    let command_trimmed = command.trim();
     
-    if args.is_empty() {
+    if command_trimmed.is_empty() {
         anyhow::bail!("Empty command");
     }
     
+    // Commands that don't support -o flag
+    let text_only_commands = ["help", "--help", "-h", "version", "--version"];
+    let is_text_only = text_only_commands
+        .iter()
+        .any(|&cmd| command_trimmed == cmd);
+    
+    let format = if is_text_only {
+        None
+    } else {
+        Some(output_format.unwrap_or("json"))
+    };
+    
+    // Build command - pass the entire command as a single argument to avoid shell injection
+    // might be naive to assume one can't find a way into the shell though.
     let mut cmd = Command::new("kraken");
+    
+    // Split by whitespace to pass as separate args to avoid shell parsing
+    let args: Vec<&str> = command_trimmed.split_whitespace().collect();
     cmd.args(&args);
-    cmd.arg("-o").arg(format);
+    
+    // Only add -o flag if the command supports it
+    if let Some(fmt) = format {
+        cmd.arg("-o").arg(fmt);
+    }
+    
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
     
@@ -148,9 +169,7 @@ pub async fn execute_cli_command(command: &str, output_format: Option<&str>) -> 
     
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        // Try to parse error as JSON if format is JSON
-        if format == "json" {
-            // Specify the type explicitly for from_slice
+        if format == Some("json") {
             if let Ok(error_json) = serde_json::from_slice::<Value>(&output.stdout) {
                 return Err(anyhow::anyhow!(error_json.to_string()));
             }
@@ -160,14 +179,13 @@ pub async fn execute_cli_command(command: &str, output_format: Option<&str>) -> 
     
     let stdout = String::from_utf8(output.stdout)?;
     
-    if format == "json" {
+    if format == Some("json") {
         let json: Value = serde_json::from_str(&stdout)?;
         Ok(json)
     } else {
-        // For text output, wrap in a JSON object
         Ok(serde_json::json!({
             "text": stdout,
-            "format": format
+            "format": format.unwrap_or("none")
         }))
     }
 }
