@@ -1,6 +1,6 @@
 use std::sync::Arc;
 use super::types::AppState;
-use crate::cli::kraken::{get_ticker, get_balance, get_status, reset_paper_account, execute_cli_command};
+use crate::cli::kraken::{get_ticker, get_balance, get_status, reset_paper_account, execute_cli_command, get_assets, place_paper_order};
 use crate::dsl::Strategy;
 use crate::db::execution_log_repository::ExecutionLogRepository;
 
@@ -38,6 +38,11 @@ pub async fn handle_client_message(state: &Arc<AppState>, client_id: &str, messa
         Some("get_status") => {
             let format = parsed.get("format").and_then(|v| v.as_str());
             handle_get_status(state, client_id, format).await;
+        }
+
+        Some("get_assets") => {
+            let format = parsed.get("format").and_then(|v| v.as_str());
+            handle_get_assets(state, client_id, format).await;
         }
 
         Some("place_order") => {
@@ -160,6 +165,25 @@ async fn handle_get_status(state: &Arc<AppState>, client_id: &str, format: Optio
     }
 }
 
+async fn handle_get_assets(state: &Arc<AppState>, client_id: &str, format: Option<&str>) {
+    match get_assets(format).await {
+        Ok(assets) => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "assets",
+                "data": assets,
+                "format": format.unwrap_or("json")
+            }).to_string()).await;
+        }
+        Err(e) => {
+            log::error!("Failed to get assets: {}", e);
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": format!("Failed to get assets: {}", e)
+            }).to_string()).await;
+        }
+    }
+}
+
 async fn handle_place_order(state: &Arc<AppState>, client_id: &str, parsed: &serde_json::Value) {
     let side = match parsed.get("side").and_then(|v| v.as_str()) {
         Some(s) => s.to_string(),  // Convert to String
@@ -212,7 +236,7 @@ async fn handle_place_order(state: &Arc<AppState>, client_id: &str, parsed: &ser
     let client_id_clone = client_id.to_string();
     
     tokio::spawn(async move {
-        match crate::cli::kraken::place_paper_order(
+        match place_paper_order(
             &side, 
             &pair, 
             volume, 

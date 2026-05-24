@@ -97,6 +97,37 @@ pub async fn get_status(output_format: Option<&str>) -> Result<Value> {
     }
 }
 
+/// Get all tradable assets from kraken
+pub async fn get_assets(output_format: Option<&str>) -> Result<Value> {
+    let format = output_format.unwrap_or("json");
+    let child = Command::new("kraken")
+        .arg("assets")
+        .arg("-o")
+        .arg(format)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    
+    let output = child.wait_with_output().await?;
+    
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(anyhow::anyhow!("Failed to get assets: {}", stderr));
+    }
+    
+    let stdout = String::from_utf8(output.stdout)?;
+    
+    if format == "json" {
+        let json: Value = serde_json::from_str(&stdout)?;
+        Ok(json)
+    } else {
+        Ok(serde_json::json!({
+            "text": stdout,
+            "format": format
+        }))
+    }
+}
+
 pub async fn place_paper_order(
     side: &str, 
     pair: &str, 
@@ -189,11 +220,11 @@ pub async fn execute_cli_command(command: &str, output_format: Option<&str>) -> 
         anyhow::bail!("Empty command");
     }
     
-    // Commands that don't support -o flag
-    let text_only_commands = ["help", "--help", "-h", "version", "--version"];
-    let is_text_only = text_only_commands
+    // Check if command contains help or version flags anywhere
+    let text_only_patterns = ["help", "--help", "-h", "version", "--version"];
+    let is_text_only = text_only_patterns
         .iter()
-        .any(|&cmd| command_trimmed == cmd);
+        .any(|&pattern| command_trimmed.contains(pattern));
     
     let format = if is_text_only {
         None
@@ -202,7 +233,6 @@ pub async fn execute_cli_command(command: &str, output_format: Option<&str>) -> 
     };
     
     // Build command - pass the entire command as a single argument to avoid shell injection
-    // might be naive to assume one can't find a way into the shell though.
     let mut cmd = Command::new("kraken");
     
     // Split by whitespace to pass as separate args to avoid shell parsing
