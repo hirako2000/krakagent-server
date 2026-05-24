@@ -1,34 +1,34 @@
-use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
 use anyhow::Result;
+use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
 
-pub mod strategy_repository;
 pub mod execution_log_repository;
 pub mod execution_log_service;
+pub mod strategy_repository;
 
-pub use strategy_repository::StrategyRepository;
 pub use execution_log_repository::ExecutionLogRepository;
 pub use execution_log_service::ExecutionLogService;
+pub use strategy_repository::StrategyRepository;
 
 pub async fn create_pool(database_url: &str) -> Result<SqlitePool> {
     // Get absolute path
     let current_dir = std::env::current_dir()?;
     let db_path = current_dir.join(database_url);
     let db_path_str = db_path.to_str().unwrap();
-    
+
     println!("Current working directory: {:?}", current_dir);
     println!("Attempting to open database at: {}", db_path_str);
-    
+
     // Use the absolute file URI format
     let connection_string = format!("sqlite://{}?mode=rwc", db_path_str);
     println!("Connection string: {}", connection_string);
-    
+
     let pool = SqlitePoolOptions::new()
         .max_connections(5)
         .connect(&connection_string)
         .await?;
-    
+
     println!("Connected to database!");
-    
+
     // Run migrations
     sqlx::query(
         r#"
@@ -54,7 +54,8 @@ pub async fn create_pool(database_url: &str) -> Result<SqlitePool> {
             strategy_id TEXT NOT NULL,
             strategy_name TEXT NOT NULL,
             execution_id TEXT NOT NULL,
-            event_type TEXT NOT NULL,
+            type TEXT NOT NULL,                     -- Event type: strategy_start, step_complete, etc.
+            step_type TEXT,                         -- DSL step type: command, if, compute, etc.
             step_index INTEGER,
             total_steps INTEGER,
             description TEXT,
@@ -75,6 +76,6 @@ pub async fn create_pool(database_url: &str) -> Result<SqlitePool> {
     )
     .execute(&pool)
     .await?;
-    
+
     Ok(pool)
 }

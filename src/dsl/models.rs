@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Strategy {
-    pub id: Option<String>,  // UUID, None for new strategies
+    pub id: Option<String>,
     pub name: String,
     pub description: String,
     pub schedule: String,
@@ -23,13 +23,14 @@ pub enum Step {
     Field(FieldOp),
     Aggregate(AggregateOp),
     Compute(ComputeOp),
-    Conditional(ConditionalStep),
+    If(IfStep),  // Only conditional primitive
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommandStep {
     pub id: Option<String>,
     pub description: Option<String>,
+    pub condition: Option<String>,
     pub command: Vec<String>,
     pub save_output_as: String,
 }
@@ -79,12 +80,11 @@ pub struct ComputeOp {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ConditionalStep {
+pub struct IfStep {
     pub id: Option<String>,
     pub description: Option<String>,
     pub condition: Condition,
-    pub on_true: Action,
-    pub on_false: Option<Action>,
+    pub save_output_as: String,
 }
 
 // ============================================================================
@@ -131,37 +131,19 @@ pub struct Modifier {
 }
 
 // ============================================================================
-// Action Types
+// Action Types - Keep for compatibility but not used directly
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Action {
     Command(CommandAction),
-    Conditional(Box<ConditionalAction>),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommandAction {
     pub description: Option<String>,
     pub command: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ConditionalAction {
-    #[serde(rename = "if")]
-    pub if_cond: Condition,
-    pub then: Box<Action>,
-    #[serde(rename = "else_if")]
-    pub else_if: Option<ElseIfBranch>,
-    #[serde(rename = "else")]
-    pub else_action: Option<Box<Action>>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ElseIfBranch {
-    pub condition: Condition,
-    pub then: Box<Action>,
 }
 
 // ============================================================================

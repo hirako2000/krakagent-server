@@ -1,0 +1,68 @@
+{
+  "name": "buythedip",
+  "description": "Buys BTC when price drops below $80,000 (1% of balance)",
+  "schedule": "every_1_minute",
+  "steps": [
+    {
+      "type": "command",
+      "description": "Fetch BTC price",
+      "command": ["kraken", "ticker", "BTC/USD", "-o", "json"],
+      "save_output_as": "ticker_data"
+    },
+    {
+      "type": "field",
+      "source": "ticker_data",
+      "path": ["BTC/USD", "c"],
+      "save_as": "price_volume_array"
+    },
+    {
+      "type": "first",
+      "source": "price_volume_array",
+      "save_as": "btc_price_str"
+    },
+    {
+      "type": "compute",
+      "source": "btc_price_str",
+      "modifier": { "op": "*", "value": 1 },
+      "save_as": "btc_price"
+    },
+    {
+      "type": "command",
+      "description": "check balance",
+      "command": ["kraken", "paper", "balance", "-o", "json"],
+      "save_output_as": "balance_data"
+    },
+    {
+      "type": "field",
+      "description": "check USD available",
+      "source": "balance_data",
+      "path": ["balances", "USD", "available"],
+      "save_as": "usd_balance"
+    },
+    {
+      "type": "compute",
+      "description": "Calculate 1% of balance",
+      "source": "usd_balance",
+      "modifier": { "op": "*", "value": 0.00000013 },
+      "save_as": "btc_volume"
+    },
+    {
+      "type": "if",
+      "description": "Check if price is below $80,000",
+      "condition": {
+        "type": "binary",
+        "left": "btc_price",
+        "op": "<",
+        "right": 80000
+      },
+      "save_output_as": "should_buy"
+    },
+    {
+      "type": "command",
+      "description": "Place BTC buy order",
+      "command": ["kraken", "paper", "buy", "BTC/USD", "$btc_volume", "-o", "json"],
+      "condition": "should_buy",
+      "save_output_as": "order_result"
+    }
+  ]
+}

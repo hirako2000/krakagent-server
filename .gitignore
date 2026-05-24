@@ -4,7 +4,7 @@
 # db
 
 strategies.db
-
+*.db
 
 # potentially sensitive
 
@@ -19,6 +19,7 @@ strategies.db
 a.*
 all_*
 spit*
+
 
 
 

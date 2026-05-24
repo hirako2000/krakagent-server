@@ -16,7 +16,7 @@ impl Config {
                 .unwrap_or_else(|_| "8080".to_string())
                 .parse()?,
             ticker_update_interval_secs: env::var("TICKER_UPDATE_INTERVAL_SECS")
-                .unwrap_or_else(|_| "2".to_string())
+                .unwrap_or_else(|_| "10".to_string())
                 .parse()?,
             default_ticker_pair: env::var("DEFAULT_TICKER_PAIR")
                 .unwrap_or_else(|_| "BTC/USD".to_string()),
