@@ -39,6 +39,10 @@ pub async fn handle_client_message(state: &Arc<AppState>, client_id: &str, messa
             let format = parsed.get("format").and_then(|v| v.as_str());
             handle_get_status(state, client_id, format).await;
         }
+
+        Some("place_order") => {
+            handle_place_order(state, client_id, &parsed).await;
+        }
         
         Some("reset_account") => {
             let format = parsed.get("format").and_then(|v| v.as_str());
@@ -154,6 +158,89 @@ async fn handle_get_status(state: &Arc<AppState>, client_id: &str, format: Optio
             }).to_string()).await;
         }
     }
+}
+
+async fn handle_place_order(state: &Arc<AppState>, client_id: &str, parsed: &serde_json::Value) {
+    let side = match parsed.get("side").and_then(|v| v.as_str()) {
+        Some(s) => s.to_string(),  // Convert to String
+        None => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": "Missing 'side' field (buy/sell)"
+            }).to_string()).await;
+            return;
+        }
+    };
+    
+    let pair = match parsed.get("pair").and_then(|v| v.as_str()) {
+        Some(p) => p.to_string(),  // Convert to String
+        None => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": "Missing 'pair' field"
+            }).to_string()).await;
+            return;
+        }
+    };
+    
+    let volume = match parsed.get("volume").and_then(|v| v.as_f64()) {
+        Some(v) => v,
+        None => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": "Missing 'volume' field"
+            }).to_string()).await;
+            return;
+        }
+    };
+    
+    let order_type = parsed.get("order_type")
+        .and_then(|v| v.as_str())
+        .unwrap_or("market")
+        .to_string();  // Convert to String
+    
+    let price = parsed.get("price").and_then(|v| v.as_f64());
+    
+    let format = parsed.get("format")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());  // Convert to Option<String>
+    
+    log::info!("Placing order for {}: {} {} {} (type: {}, price: {:?})", 
+        client_id, side, pair, volume, order_type, price);
+    
+    let state_clone = state.clone();
+    let client_id_clone = client_id.to_string();
+    
+    tokio::spawn(async move {
+        match crate::cli::kraken::place_paper_order(
+            &side, 
+            &pair, 
+            volume, 
+            &order_type, 
+            price, 
+            format.as_deref()  // Convert Option<String> to Option<&str>
+        ).await {
+            Ok(output) => {
+                state_clone.send_to_client(&client_id_clone, serde_json::json!({
+                    "type": "order_placed",
+                    "output": output,
+                    "side": side,
+                    "pair": pair,
+                    "volume": volume,
+                    "order_type": order_type,
+                    "price": price,
+                    "format": format.unwrap_or_else(|| "json".to_string())
+                }).to_string()).await;
+            }
+            Err(e) => {
+                log::error!("Order failed: {}", e);
+                state_clone.send_to_client(&client_id_clone, serde_json::json!({
+                    "type": "error",
+                    "message": format!("Order failed: {}", e)
+                }).to_string()).await;
+            }
+        }
+    });
 }
 
 async fn handle_reset_account(state: &Arc<AppState>, client_id: &str, format: Option<&str>) {

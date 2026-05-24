@@ -97,6 +97,58 @@ pub async fn get_status(output_format: Option<&str>) -> Result<Value> {
     }
 }
 
+pub async fn place_paper_order(
+    side: &str, 
+    pair: &str, 
+    volume: f64, 
+    order_type: &str, 
+    price: Option<f64>,
+    output_format: Option<&str>
+) -> Result<Value> {
+    let format = output_format.unwrap_or("json");
+    
+    // Build the command: kraken paper buy BTCUSD 0.001 --type limit --price 50000 -o json
+    let mut cmd = Command::new("kraken");
+    cmd.arg("paper")
+       .arg(side)
+       .arg(pair)
+       .arg(volume.to_string())
+       .arg("--type")
+       .arg(order_type);
+    
+    // Add price for limit orders
+    if order_type == "limit" {
+        if let Some(p) = price {
+            cmd.arg("--price").arg(p.to_string());
+        } else {
+            return Err(anyhow::anyhow!("Limit orders require a price parameter"));
+        }
+    }
+    
+    cmd.arg("-o").arg(format);
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
+    
+    let output = cmd.spawn()?.wait_with_output().await?;
+    
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(anyhow::anyhow!("Failed to place order: {}", stderr));
+    }
+    
+    let stdout = String::from_utf8(output.stdout)?;
+    
+    if format == "json" {
+        let json: Value = serde_json::from_str(&stdout)?;
+        Ok(json)
+    } else {
+        Ok(serde_json::json!({
+            "text": stdout,
+            "format": format
+        }))
+    }
+}
+
 pub async fn reset_paper_account(output_format: Option<&str>) -> Result<Value> {
     let format = output_format.unwrap_or("json");
     let child = Command::new("kraken")
