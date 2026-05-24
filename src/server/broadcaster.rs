@@ -12,7 +12,7 @@ pub async fn start_ticker_broadcaster(state: Arc<AppState>, config: &Config) {
     loop {
         interval.tick().await;
         
-        if let Ok(ticker_data) = get_ticker(&pair).await {
+        if let Ok(ticker_data) = get_ticker(&pair, None).await {
             let message = serde_json::json!({
                 "type": "ticker",
                 "pair": pair,

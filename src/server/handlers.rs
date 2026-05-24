@@ -1,6 +1,6 @@
 use std::sync::Arc;
 use super::types::AppState;
-use crate::cli::kraken::{get_ticker, get_balance, get_status};
+use crate::cli::kraken::{get_ticker, get_balance, get_status, reset_paper_account, execute_cli_command};
 use crate::dsl::Strategy;
 use crate::db::execution_log_repository::ExecutionLogRepository;
 
@@ -26,15 +26,27 @@ pub async fn handle_client_message(state: &Arc<AppState>, client_id: &str, messa
             let pair = parsed.get("pair")
                 .and_then(|v| v.as_str())
                 .unwrap_or("BTC/USD");
-            handle_get_ticker(state, client_id, pair).await;
+            let format = parsed.get("format").and_then(|v| v.as_str());
+            handle_get_ticker(state, client_id, pair, format).await;
         }
         
         Some("get_balance") => {
-            handle_get_balance(state, client_id).await;
+            let format = parsed.get("format").and_then(|v| v.as_str());
+            handle_get_balance(state, client_id, format).await;
         }
         
         Some("get_status") => {
-            handle_get_status(state, client_id).await;
+            let format = parsed.get("format").and_then(|v| v.as_str());
+            handle_get_status(state, client_id, format).await;
+        }
+        
+        Some("reset_account") => {
+            let format = parsed.get("format").and_then(|v| v.as_str());
+            handle_reset_account(state, client_id, format).await;
+        }
+        
+        Some("cli_command") => {
+            handle_cli_command(state, client_id, &parsed).await;
         }
         
         Some("add_strategy") => {
@@ -86,13 +98,14 @@ async fn handle_ping(state: &Arc<AppState>, client_id: &str) {
     }).to_string()).await;
 }
 
-async fn handle_get_ticker(state: &Arc<AppState>, client_id: &str, pair: &str) {
-    match get_ticker(pair).await {
+async fn handle_get_ticker(state: &Arc<AppState>, client_id: &str, pair: &str, format: Option<&str>) {
+    match get_ticker(pair, format).await {
         Ok(ticker) => {
             state.send_to_client(client_id, serde_json::json!({
                 "type": "ticker",
                 "pair": pair,
-                "data": ticker
+                "data": ticker,
+                "format": format.unwrap_or("json")
             }).to_string()).await;
         }
         Err(e) => {
@@ -105,12 +118,13 @@ async fn handle_get_ticker(state: &Arc<AppState>, client_id: &str, pair: &str) {
     }
 }
 
-async fn handle_get_balance(state: &Arc<AppState>, client_id: &str) {
-    match get_balance().await {
+async fn handle_get_balance(state: &Arc<AppState>, client_id: &str, format: Option<&str>) {
+    match get_balance(format).await {
         Ok(balance) => {
             state.send_to_client(client_id, serde_json::json!({
                 "type": "balance",
-                "data": balance
+                "data": balance,
+                "format": format.unwrap_or("json")
             }).to_string()).await;
         }
         Err(e) => {
@@ -123,12 +137,13 @@ async fn handle_get_balance(state: &Arc<AppState>, client_id: &str) {
     }
 }
 
-async fn handle_get_status(state: &Arc<AppState>, client_id: &str) {
-    match get_status().await {
+async fn handle_get_status(state: &Arc<AppState>, client_id: &str, format: Option<&str>) {
+    match get_status(format).await {
         Ok(status) => {
             state.send_to_client(client_id, serde_json::json!({
                 "type": "status",
-                "data": status
+                "data": status,
+                "format": format.unwrap_or("json")
             }).to_string()).await;
         }
         Err(e) => {
@@ -141,7 +156,83 @@ async fn handle_get_status(state: &Arc<AppState>, client_id: &str) {
     }
 }
 
-// DSL Handlers
+async fn handle_reset_account(state: &Arc<AppState>, client_id: &str, format: Option<&str>) {
+    match reset_paper_account(format).await {
+        Ok(result) => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "account_reset",
+                "data": result,
+                "format": format.unwrap_or("json")
+            }).to_string()).await;
+        }
+        Err(e) => {
+            log::error!("Failed to reset account: {}", e);
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": format!("Failed to reset account: {}", e)
+            }).to_string()).await;
+        }
+    }
+}
+
+async fn handle_cli_command(state: &Arc<AppState>, client_id: &str, parsed: &serde_json::Value) {
+    let command_id = match parsed.get("commandId").and_then(|v| v.as_str()) {
+        Some(id) => id.to_string(),
+        None => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "error",
+                "message": "Missing 'commandId' field for cli_command"
+            }).to_string()).await;
+            return;
+        }
+    };
+    
+    let command = match parsed.get("command").and_then(|v| v.as_str()) {
+        Some(cmd) => cmd,
+        None => {
+            state.send_to_client(client_id, serde_json::json!({
+                "type": "cli_response",
+                "commandId": command_id,
+                "error": "Missing 'command' field"
+            }).to_string()).await;
+            return;
+        }
+    };
+    
+    let format = parsed.get("format").and_then(|v| v.as_str());
+    
+    log::info!("Executing CLI command for {}: {} (format: {:?})", client_id, command, format);
+    
+    // Execute the command in a separate task to avoid blocking
+    let state_clone = state.clone();
+    let client_id_clone = client_id.to_string();
+    let command_owned = command.to_string();
+    let command_id_clone = command_id.clone();
+    let format_clone = format.map(|s| s.to_string());
+    
+    tokio::spawn(async move {
+        match execute_cli_command(&command_owned, format_clone.as_deref()).await {
+            Ok(output) => {
+                state_clone.send_to_client(&client_id_clone, serde_json::json!({
+                    "type": "cli_response",
+                    "commandId": command_id_clone,
+                    "output": output,
+                    "format": format_clone.unwrap_or_else(|| "json".to_string())
+                }).to_string()).await;
+            }
+            Err(e) => {
+                log::error!("CLI command failed: {}", e);
+                state_clone.send_to_client(&client_id_clone, serde_json::json!({
+                    "type": "cli_response",
+                    "commandId": command_id_clone,
+                    "error": e.to_string()
+                }).to_string()).await;
+            }
+        }
+    });
+}
+
+// DSL Handlers (these remain unchanged from your existing code)
 async fn handle_add_strategy(state: &Arc<AppState>, client_id: &str, parsed: &serde_json::Value) {
     let strategy_json = match parsed.get("strategy") {
         Some(s) => s,
