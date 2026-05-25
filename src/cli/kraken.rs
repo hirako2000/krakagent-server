@@ -180,6 +180,71 @@ pub async fn place_paper_order(
     }
 }
 
+/// Get open paper orders
+pub async fn get_paper_orders(output_format: Option<&str>) -> Result<Value> {
+    let format = output_format.unwrap_or("json");
+    let child = Command::new("kraken")
+        .arg("paper")
+        .arg("orders")
+        .arg("-o")
+        .arg(format)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    
+    let output = child.wait_with_output().await?;
+    
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(anyhow::anyhow!("Failed to get open orders: {}", stderr));
+    }
+    
+    let stdout = String::from_utf8(output.stdout)?;
+    
+    if format == "json" {
+        let json: Value = serde_json::from_str(&stdout)?;
+        Ok(json)
+    } else {
+        Ok(serde_json::json!({
+            "text": stdout,
+            "format": format
+        }))
+    }
+}
+
+/// Cancel a paper order
+pub async fn cancel_paper_order(order_id: &str, output_format: Option<&str>) -> Result<Value> {
+    let format = output_format.unwrap_or("json");
+    let child = Command::new("kraken")
+        .arg("paper")
+        .arg("cancel")
+        .arg(order_id)
+        .arg("-o")
+        .arg(format)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    
+    let output = child.wait_with_output().await?;
+    
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(anyhow::anyhow!("Failed to cancel order: {}", stderr));
+    }
+    
+    let stdout = String::from_utf8(output.stdout)?;
+    
+    if format == "json" {
+        let json: Value = serde_json::from_str(&stdout)?;
+        Ok(json)
+    } else {
+        Ok(serde_json::json!({
+            "text": stdout,
+            "format": format
+        }))
+    }
+}
+
 pub async fn reset_paper_account(output_format: Option<&str>) -> Result<Value> {
     let format = output_format.unwrap_or("json");
     let child = Command::new("kraken")
