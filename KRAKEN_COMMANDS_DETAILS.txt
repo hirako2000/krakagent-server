@@ -1,0 +1,107 @@
+KRAKEN PAPER COMMANDS
+
+Usage: kraken paper [OPTIONS] <COMMAND>
+
+Commands:
+  balance     Show paper balances
+  buy         Place a paper buy order
+  sell        Place a paper sell order
+  orders      Show open paper limit orders
+  cancel      Cancel a paper limit order
+  cancel-all  Cancel all paper limit orders
+  history     Show paper trade history
+  status      Show paper account summary with P&L
+
+kraken paper balance -o json
+{"balances":{"BTC":{"available":0.13014834090293553,"reserved":0.0,"total":0.13014834090293553},"SOL":{"available":1.11111111,"reserved":0.0,"total":1.11111111},"USD":{"available":97.84649699070184,"reserved":10.026,"total":107.87249699070183}},"mode":"paper"}
+
+Usage: kraken paper buy [OPTIONS] <PAIR> <VOLUME>
+
+Arguments:
+  <PAIR>    Trading pair (e.g., BTCUSD)
+  <VOLUME>  Order volume
+
+Options:
+  -o, --output <OUTPUT>
+          Output format: table (default) or json [possible values: table, json]
+      --type <TYPE>
+          Order type: market (default) or limit [default: market]
+      --price <PRICE>
+          Limit price (required for limit orders)
+
+ kraken paper buy BTCUSD 0.000001 -o json
+{"action":"market_order_filled","cost":0.0775125,"fee":0.0002015325,"mode":"paper","order_id":"PAPER-00874","pair":"BTCUSD","price":77512.5,"side":"buy","trade_id":"PAPER-00875","volume":1e-6}
+
+kraken paper buy BTCUSD 0.000001 --type limit --price 10000 -o json
+{"action":"limit_order_placed","mode":"paper","order_id":"PAPER-00876","pair":"BTCUSD","price":10000.0,"side":"buy","volume":1e-6}
+
+(same for kraken paper buy sell)
+
+kraken paper orders --help
+Show open paper limit orders
+
+Usage: kraken paper orders [OPTIONS]
+
+kraken paper orders -o json
+{"count":2,"mode":"paper","open_orders":[{"created_at":"2026-05-25T12:05:49.300954+00:00","id":"PAPER-00871","pair":"BTCUSD","price":50000.0,"reserved_amount":10.026,"reserved_asset":"USD","side":"buy","type":"limit","volume":0.0002},{"created_at":"2026-05-26T10:51:42.785914+00:00","id":"PAPER-00876","pair":"BTCUSD","price":10000.0,"reserved_amount":0.010026,"reserved_asset":"USD","side":"buy","type":"limit","volume":1e-6}]}
+
+kraken paper cancel --help
+Cancel a paper limit order
+
+Usage: kraken paper cancel [OPTIONS] <ORDER_ID>
+
+Arguments:
+  <ORDER_ID>  Order ID (e.g., PAPER-00001)
+
+kraken paper cancel PAPER-00876 -o json
+{"action":"order_cancelled","mode":"paper","order_id":"PAPER-00876","pair":"BTCUSD","released_amount":0.010026,"released_asset":"USD","side":"buy"}
+
+kraken paper cancel-all --help
+Cancel all paper limit orders
+
+Usage: kraken paper cancel-all
+
+kraken paper cancel-all -o json
+{"action":"all_orders_cancelled","cancelled_count":1,"mode":"paper"}
+
+ kraken paper history --help
+Show paper trade history
+
+Usage: kraken paper history
+
+kraken paper history -o json
+{"cancelled":[{"id":"PAPER-00732","pair":"BTCUSD","price":77445.0,"side":"buy","status":"cancelled","time":"2026-05-25T10:54:06.840342+00:00","volume":0.00012912},{"id":"PAPER-00625","pair":"SOLUSD","price":50.0,"side":"buy","status":"cancelled","time":"2026-05-24T21:21:35.705514+00:00","volume":2.0},{"id":"PAPER-00876","pair":"BTCUSD","price":10000.0,"side":"buy","status":"cancelled","time":"2026-05-26T10:51:42.785914+00:00","volume":1e-6},{"id":"PAPER-00871","pair":"BTCUSD","price":50000.0,"side":"buy","status":"cancelled","time":"2026-05-25T12:05:49.300954+00:00","volume":0.0002}],"cancelled_count":4,"filled_count":436,"mode":"paper","trades":[{"cost":97.09167,"fee":0.252438342,"id":"PAPER-00002","order_id":"PAPER-00001","pair":"BTCUSD","price":74685.9,"side":"buy","status":"filled","time":"2026-05-23T10:38:59.634041+00:00","volume":0.0013},{"cost":96.1528477874444,"fee":0.24999740424735548,"id":"PAPER-00004","order_id":"PAPER-00003","pair":"BTCUSD","price":74690.8,"side":"buy","status":"filled","time":"2026-05-23T10:40:00.535414+00:00",
+//etc..
+
+kraken paper status --help
+Show paper account summary with P&L
+
+Usage: kraken paper status
+
+kraken paper status -o json
+{"current_value":10277.426399081765,"fee_rate":0.0026,"mode":"paper","open_orders":0,"slippage_rate":0.0,"starting_balance":10000.0,"starting_currency":"USD","total_trades":436,"unrealized_pnl":277.42639908176534,"unrealized_pnl_pct":2.774263990817653,"valuation_complete":true}
+
+OTHER KRAKEN COMMANDS
+
+Usage: kraken orderbook [OPTIONS] <PAIR>
+
+Arguments:
+  <PAIR>  Trading pair
+
+Options:
+      --count <COUNT>
+          Number of price levels [default: 25]
+
+kraken orderbook ETHUSD -o json
+{"XETHZUSD":{"asks":[["2126.41000","0.002",1779793369],["2126.50000","2.818",1779793369],["2126.56000","0.006",1779793369],["2126.60000","2.352",1779793369],["2126.69000","0.286",1779793368],["2126.72000","0.591",1779793368],["2126.78000","0.597",1779793366],["2126.79000","2.000",1779793357],["2126.85000","0.300",1779793368],["2126.87000","3.574",1779793366],["2126.90000","3.501",1779793369],["2126.91000","21.628",1779793369],["2126.93000","10.466",1779793367],["2126.94000","0.591",1779793357],["2127.02000","4.235",1779793368],["2127.03000","16.127",1779793367],["2127.19000","0.591",1779793356],["2127.23000","1.640",1779793366],["2127.24000","1.875",1779793368],["2127.42000","0.010",1779793369],["2127.44000","0.591",1779793366],["2127.55000","0.020",1779793363],["2127.67000","2.359",1779793361],["2127.71000","0.366",1779793360],["2127.72000","42.313",1779793369]],"bids":[["2126.40000","1.680",1779793369],["2126.32000","0.048",1779793369],["2126.31000","2.352",1779793369],["2126.27000","0.591",1779793368],["2126.25000","1.174",1779793368],["2126.24000","1.334",1779793368],["2126.23000","2.878",1779793367],["2126.19000","0.005",1779793369],["2126.18000","2.818",1779793367],["2126.17000","8.566",1779793367],["2126.15000","2.000",1779793367],["2126.09000","10.278",1779793366],["2126.08000","23.507",1779793369],["2126.06000","5.900",1779793368],["2126.05000","5.005",1779793367],["2126.04000","23.518",1779793368],["2126.00000","0.591",1779793357],["2125.81000","1.875",1779793368],["2125.74000","0.591",1779793366],["2125.72000","22.201",1779793367],["2125.64000","117.612",1779793368],["2125.63000","0.706",1779793369],["2125.62000","0.010",1779793369],["2125.61000","1.412",1779793369],["2125.57000","2.318",1779793369]]}}
+
+the ohcl is special as we have the massaging, remember.
+
+kraken ticker --help
+Get ticker information
+
+Usage: kraken ticker [PAIRS]
+
+kraken ticker ETHUSD -o json
+{"XETHZUSD":{"a":["2126.93000","3","3.000"],"b":["2126.92000","1","1.000"],"c":["2126.99000","0.03627663"],"h":["2134.41000","2139.33000"],"l":["2082.89000","2082.89000"],"o":"2110.97000","p":["2097.30730","2107.36867"],"t":[6478,16128],"v":["4769.20289676","8333.39447655"]}}
+

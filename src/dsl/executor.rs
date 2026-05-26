@@ -1,11 +1,17 @@
 use super::models::*;
 use anyhow::{Result, anyhow};
-use serde_json::{json, Value};
+use chrono::{Duration, Utc};
+use regex::Regex;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::process::Command;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
+lazy_static::lazy_static! {
+    static ref INTERVAL_PATTERN: Regex = Regex::new(r"^(\d+)([hmd]?)$").unwrap();
+    static ref SINCE_PATTERN: Regex = Regex::new(r"^-(\d+)([hmd])$").unwrap();
+}
 
 pub struct Executor {
     vars: HashMap<String, Value>,
@@ -19,14 +25,14 @@ impl Executor {
             broadcaster: None,
         }
     }
-    
+
     pub fn with_broadcaster(tx: Arc<broadcast::Sender<String>>) -> Self {
         Self {
             vars: HashMap::new(),
             broadcaster: Some(tx),
         }
     }
-    
+
     fn broadcast(&self, event: &Value) {
         if let Some(tx) = &self.broadcaster {
             if let Ok(json) = serde_json::to_string(event) {
@@ -114,7 +120,10 @@ impl Executor {
             "timestamp": chrono::Utc::now().to_rfc3339()
         }));
 
-        log::info!("=== Strategy '{}' completed successfully ===", strategy.name);
+        log::info!(
+            "=== Strategy '{}' completed successfully ===",
+            strategy.name
+        );
         Ok(())
     }
 
@@ -142,14 +151,16 @@ impl Executor {
                 .unwrap_or_else(|| format!("Compute {} of field '{}'", op.agg, op.field)),
             Step::Compute(op) => op.description.clone().unwrap_or_else(|| {
                 format!(
-                    "Compute: {} {} {}",
+                    "Compute: {} {} {:?}",
                     op.source, op.modifier.op, op.modifier.value
                 )
             }),
-            Step::If(if_step) => if_step
-                .description
-                .clone()
-                .unwrap_or_else(|| format!("Check condition and save to '{}'", if_step.save_output_as)),
+            Step::If(if_step) => if_step.description.clone().unwrap_or_else(|| {
+                format!("Check condition and save to '{}'", if_step.save_output_as)
+            }),
+            Step::Filter(op) => op.description.clone().unwrap_or_else(|| {
+                format!("Filter array from '{}' where {} {} {:?}", op.source, op.condition.field, op.condition.op, op.condition.value)
+            }),
         }
     }
 
@@ -162,6 +173,7 @@ impl Executor {
             Step::Aggregate(_) => "aggregate".to_string(),
             Step::Compute(_) => "compute".to_string(),
             Step::If(_) => "if".to_string(),
+            Step::Filter(_) => "filter".to_string(),
         }
     }
 
@@ -174,30 +186,11 @@ impl Executor {
             Step::Aggregate(op) => self.execute_aggregate(op),
             Step::Compute(op) => self.execute_compute(op),
             Step::If(if_step) => self.execute_if(if_step),
+            Step::Filter(op) => self.execute_filter(op),
         }
     }
 
-    pub fn execute_if(&mut self, if_step: &IfStep) -> Result<()> {
-        log::info!("⚖️ Evaluating condition for '{}'", if_step.save_output_as);
-
-        let condition_result = self.evaluate_condition(&if_step.condition)?;
-
-        self.vars.insert(
-            if_step.save_output_as.clone(),
-            Value::Bool(condition_result),
-        );
-
-        log::info!(
-            "📤 Saved condition result to variable: '{}' = {}",
-            if_step.save_output_as,
-            condition_result
-        );
-
-        Ok(())
-    }
-
     fn execute_command(&mut self, cmd: &CommandStep) -> Result<()> {
-        // Check if there's a condition
         if let Some(condition_var) = &cmd.condition {
             let condition_value = self.get_var(condition_var)?;
             let should_execute = condition_value.as_bool().unwrap_or(false);
@@ -217,41 +210,261 @@ impl Executor {
         }
 
         let expanded_args = self.expand_args(&cmd.command)?;
-        log::info!("📝 Executing CLI command: {:?}", expanded_args);
+        let processed_args = self.process_time_args(&expanded_args)?;
+        let final_args = self.ensure_json_output(&processed_args);
 
-        if expanded_args.is_empty() {
+        log::info!("📝 Executing CLI command: {:?}", final_args);
+
+        if final_args.is_empty() {
             return Err(anyhow!("Empty command in step {:?}", cmd.id));
         }
 
-        match self.run_cli(&expanded_args) {
+        match self.run_cli(&final_args) {
             Ok(output) => {
+                let normalized = self.normalize_response(output, &final_args);
+
                 log::info!("✅ Command succeeded");
                 log::info!("📤 Output saved to variable: '{}'", cmd.save_output_as);
-                log::debug!(
-                    "📊 Output content: {}",
-                    serde_json::to_string_pretty(&output)
-                        .unwrap_or_else(|_| format!("{:?}", output))
-                );
 
-                if let Ok(pretty) = serde_json::to_string_pretty(&output) {
-                    log::info!("📋 Command result:\n{}", pretty);
-                } else {
-                    log::info!("📋 Command result: {}", output);
-                }
-
-                self.vars.insert(cmd.save_output_as.clone(), output);
-
-                if let Some(id) = &cmd.id {
-                    log::info!("🔖 Step ID: '{}'", id);
-                }
+                self.vars.insert(cmd.save_output_as.clone(), normalized);
+                Ok(())
             }
             Err(e) => {
                 log::error!("❌ Command failed: {}", e);
-                return Err(e);
+                Err(e)
+            }
+        }
+    }
+
+    fn ensure_json_output(&self, args: &[String]) -> Vec<String> {
+        let mut result = args.to_vec();
+
+        if result.is_empty() || result[0] != "kraken" {
+            return result;
+        }
+
+        let has_output_flag = result.iter().any(|arg| arg == "-o" || arg == "--output");
+
+        let is_text_only = result.iter().any(|arg| {
+            arg == "help"
+                || arg == "--help"
+                || arg == "-h"
+                || arg == "version"
+                || arg == "--version"
+        });
+
+        if !has_output_flag && !is_text_only {
+            result.push("-o".to_string());
+            result.push("json".to_string());
+        }
+
+        result
+    }
+
+    fn process_time_args(&self, args: &[String]) -> Result<Vec<String>> {
+        let mut processed = Vec::new();
+        let mut i = 0;
+
+        while i < args.len() {
+            let arg = &args[i];
+
+            if arg == "--interval" && i + 1 < args.len() {
+                let interval_value = &args[i + 1];
+                let parsed = Self::parse_interval_to_minutes(interval_value)?;
+                processed.push(arg.clone());
+                processed.push(parsed.to_string());
+                i += 2;
+                continue;
+            }
+
+            if arg == "--since" && i + 1 < args.len() {
+                let since_value = &args[i + 1];
+                let parsed = Self::parse_since_to_timestamp(since_value)?;
+                processed.push(arg.clone());
+                processed.push(parsed.to_string());
+                i += 2;
+                continue;
+            }
+
+            processed.push(arg.clone());
+            i += 1;
+        }
+
+        Ok(processed)
+    }
+
+    fn parse_interval_to_minutes(interval: &str) -> Result<u64> {
+        let captures = INTERVAL_PATTERN.captures(interval).ok_or_else(|| {
+            anyhow!(
+                "Invalid interval format: '{}'. Expected e.g., '60', '1h', '1d'",
+                interval
+            )
+        })?;
+
+        let value: u64 = captures[1].parse()?;
+        let unit = captures.get(2).map(|m| m.as_str()).unwrap_or("");
+
+        match unit {
+            "" | "m" => Ok(value),
+            "h" => Ok(value * 60),
+            "d" => Ok(value * 1440),
+            _ => Err(anyhow!("Unknown interval unit: '{}'", unit)),
+        }
+    }
+
+    fn parse_since_to_timestamp(since: &str) -> Result<i64> {
+        let captures = SINCE_PATTERN.captures(since).ok_or_else(|| {
+            anyhow!(
+                "Invalid since format: '{}'. Expected e.g., '-50d', '-1h', '-30m'",
+                since
+            )
+        })?;
+
+        let value: i64 = captures[1].parse()?;
+        let unit = &captures[2];
+
+        let now = Utc::now();
+        let duration = match unit {
+            "m" => Duration::minutes(value),
+            "h" => Duration::hours(value),
+            "d" => Duration::days(value),
+            _ => return Err(anyhow!("Unknown since unit: '{}'", unit)),
+        };
+
+        Ok((now - duration).timestamp())
+    }
+
+    fn normalize_response(&self, output: Value, command: &[String]) -> Value {
+        if command.len() < 2 {
+            return output;
+        }
+
+        match command[1].as_str() {
+            "ticker" => {
+                if command.len() >= 3 {
+                    self.normalize_ticker_response(output, &command[2])
+                } else {
+                    output
+                }
+            }
+            "ohlc" => {
+                if command.len() >= 3 {
+                    let pair = &command[2];
+                    let interval = self.extract_interval_from_command(command).unwrap_or(60);
+                    self.normalize_ohlc_response(output, pair, interval)
+                } else {
+                    output
+                }
+            }
+            _ => output,
+        }
+    }
+
+    fn normalize_ticker_response(&self, raw: Value, requested_pair: &str) -> Value {
+        let pair_key = match raw.as_object().and_then(|obj| obj.keys().next()) {
+            Some(key) => key,
+            None => return raw,
+        };
+
+        let ticker_data = match raw.get(pair_key) {
+            Some(data) => data,
+            None => return raw,
+        };
+
+        let price = ticker_data
+            .get("c")
+            .and_then(|c| c.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.parse::<f64>().ok());
+
+        let volume = ticker_data
+            .get("c")
+            .and_then(|c| c.as_array())
+            .and_then(|arr| arr.get(1))
+            .and_then(|v| v.as_str())
+            .and_then(|s| s.parse::<f64>().ok());
+
+        json!({
+            "pair": requested_pair,
+            "price": price,
+            "volume": volume,
+        })
+    }
+
+    fn normalize_ohlc_response(
+        &self,
+        raw: Value,
+        requested_pair: &str,
+        interval_minutes: u64,
+    ) -> Value {
+        let pair_key = match raw.as_object().and_then(|obj| obj.keys().next()) {
+            Some(key) => key,
+            None => return raw,
+        };
+
+        let candles_array = match raw.get(pair_key).and_then(|v| v.as_array()) {
+            Some(arr) => arr,
+            None => return raw,
+        };
+
+        if candles_array.is_empty() {
+            return json!({
+                "pair": requested_pair,
+                "interval": interval_minutes,
+                "candles": {
+                    "current": null,
+                    "previous": null,
+                    "all": []
+                }
+            });
+        }
+
+        let mut normalized_candles = Vec::new();
+
+        for candle in candles_array {
+            if let Value::Array(values) = candle {
+                if values.len() >= 8 {
+                    let candle_obj = json!({
+                        "timestamp": values[0].as_i64().or_else(|| values[0].as_str().and_then(|s| s.parse().ok())),
+                        "open": values[1].as_str().and_then(|s| s.parse::<f64>().ok()),
+                        "high": values[2].as_str().and_then(|s| s.parse::<f64>().ok()),
+                        "low": values[3].as_str().and_then(|s| s.parse::<f64>().ok()),
+                        "close": values[4].as_str().and_then(|s| s.parse::<f64>().ok()),
+                        "vwap": values[5].as_str().and_then(|s| s.parse::<f64>().ok()),
+                        "volume": values[6].as_str().and_then(|s| s.parse::<f64>().ok()),
+                        "trades": values[7].as_i64().or_else(|| values[7].as_str().and_then(|s| s.parse().ok())),
+                    });
+                    normalized_candles.push(candle_obj);
+                }
             }
         }
 
-        Ok(())
+        normalized_candles.reverse();
+
+        let current = normalized_candles.first().cloned();
+        let previous = normalized_candles.get(1).cloned();
+
+        json!({
+            "pair": requested_pair,
+            "interval": interval_minutes,
+            "candles": {
+                "current": current,
+                "previous": previous,
+                "all": normalized_candles
+            }
+        })
+    }
+
+    fn extract_interval_from_command(&self, command: &[String]) -> Option<u64> {
+        for i in 0..command.len().saturating_sub(1) {
+            if command[i] == "--interval" {
+                if let Ok(parsed) = Self::parse_interval_to_minutes(&command[i + 1]) {
+                    return Some(parsed);
+                }
+            }
+        }
+        None
     }
 
     fn run_cli(&self, args: &[String]) -> Result<Value> {
@@ -281,7 +494,7 @@ impl Executor {
         Ok(json)
     }
 
-    pub fn execute_first(&mut self, op: &FirstOp) -> Result<()> {
+    fn execute_first(&mut self, op: &FirstOp) -> Result<()> {
         log::info!("🔍 Getting first element from array '{}'", op.source);
 
         let source = self.get_var(&op.source)?;
@@ -300,7 +513,7 @@ impl Executor {
         Ok(())
     }
 
-    pub fn execute_last(&mut self, op: &LastOp) -> Result<()> {
+    fn execute_last(&mut self, op: &LastOp) -> Result<()> {
         log::info!("🔍 Getting last element from array '{}'", op.source);
 
         let source = self.get_var(&op.source)?;
@@ -319,7 +532,7 @@ impl Executor {
         Ok(())
     }
 
-    pub fn execute_field(&mut self, op: &FieldOp) -> Result<()> {
+    fn execute_field(&mut self, op: &FieldOp) -> Result<()> {
         log::info!(
             "🔍 Extracting field from '{}' with path: {:?}",
             op.source,
@@ -342,7 +555,7 @@ impl Executor {
         Ok(())
     }
 
-    pub fn execute_aggregate(&mut self, op: &AggregateOp) -> Result<()> {
+    fn execute_aggregate(&mut self, op: &AggregateOp) -> Result<()> {
         log::info!(
             "📊 Computing {} of field '{}' from array '{}'",
             op.agg,
@@ -351,9 +564,17 @@ impl Executor {
         );
 
         let source = self.get_var(&op.source)?;
-        let array = source
-            .as_array()
-            .ok_or_else(|| anyhow!("Source '{}' is not an array", op.source))?;
+
+        let array = if let Some(candles) = source.get("candles") {
+            candles
+                .get("all")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| anyhow!("Source '{}' has no 'candles.all' array", op.source))?
+        } else {
+            source
+                .as_array()
+                .ok_or_else(|| anyhow!("Source '{}' is not an array", op.source))?
+        };
 
         let values: Vec<f64> = array
             .iter()
@@ -363,33 +584,16 @@ impl Executor {
 
         if values.is_empty() {
             return Err(anyhow!(
-                "No valid numbers found in array '{}' for field '{}'",
-                op.source,
+                "No valid numbers found in array for field '{}'",
                 op.field
             ));
         }
 
         let result = match op.agg.as_str() {
-            "sum" => {
-                let sum: f64 = values.iter().sum();
-                log::info!("📊 Sum of {} values: {}", values.len(), sum);
-                sum
-            }
-            "avg" => {
-                let avg = values.iter().sum::<f64>() / values.len() as f64;
-                log::info!("📊 Average of {} values: {}", values.len(), avg);
-                avg
-            }
-            "max" => {
-                let max = values.iter().fold(f64::NEG_INFINITY, |a, &b| a.max(b));
-                log::info!("📊 Maximum value: {}", max);
-                max
-            }
-            "min" => {
-                let min = values.iter().fold(f64::INFINITY, |a, &b| a.min(b));
-                log::info!("📊 Minimum value: {}", min);
-                min
-            }
+            "sum" => values.iter().sum(),
+            "avg" => values.iter().sum::<f64>() / values.len() as f64,
+            "max" => values.iter().fold(f64::NEG_INFINITY, |a, &b| a.max(b)),
+            "min" => values.iter().fold(f64::INFINITY, |a, &b| a.min(b)),
             _ => return Err(anyhow!("Unknown aggregation rule '{}'", op.agg)),
         };
 
@@ -405,9 +609,9 @@ impl Executor {
         Ok(())
     }
 
-    pub fn execute_compute(&mut self, op: &ComputeOp) -> Result<()> {
+    fn execute_compute(&mut self, op: &ComputeOp) -> Result<()> {
         log::info!(
-            "🧮 Computing: {} {} {}",
+            "🧮 Computing: {} {} {:?}",
             op.source,
             op.modifier.op,
             op.modifier.value
@@ -415,11 +619,21 @@ impl Executor {
 
         let source = self.resolve_number(&op.source)?;
 
+        let modifier_value = match &op.modifier.value {
+            ModifierValue::Number(num) => *num,
+            ModifierValue::Variable(var) => {
+                let var_name = var.strip_prefix('$').ok_or_else(|| {
+                    anyhow!("Variable reference must start with '$': {}", var)
+                })?;
+                self.resolve_number(var_name)?
+            }
+        };
+
         let result = match op.modifier.op.as_str() {
-            "*" => source * op.modifier.value,
-            "/" => source / op.modifier.value,
-            "+" => source + op.modifier.value,
-            "-" => source - op.modifier.value,
+            "*" => source * modifier_value,
+            "/" => source / modifier_value,
+            "+" => source + modifier_value,
+            "-" => source - modifier_value,
             _ => return Err(anyhow!("Unknown computation operator '{}'", op.modifier.op)),
         };
 
@@ -427,7 +641,7 @@ impl Executor {
             "✅ Result: {} {} {} = {}",
             source,
             op.modifier.op,
-            op.modifier.value,
+            modifier_value,
             result
         );
         log::info!("📤 Saved as: '{}'", op.save_as);
@@ -438,6 +652,97 @@ impl Executor {
                 serde_json::Number::from_f64(result).unwrap_or(serde_json::Number::from(0)),
             ),
         );
+        Ok(())
+    }
+
+    fn execute_if(&mut self, if_step: &IfStep) -> Result<()> {
+        log::info!("⚖️ Evaluating condition for '{}'", if_step.save_output_as);
+
+        let condition_result = self.evaluate_condition(&if_step.condition)?;
+
+        self.vars.insert(
+            if_step.save_output_as.clone(),
+            Value::Bool(condition_result),
+        );
+
+        log::info!(
+            "📤 Saved condition result to variable: '{}' = {}",
+            if_step.save_output_as,
+            condition_result
+        );
+
+        Ok(())
+    }
+
+    fn execute_filter(&mut self, op: &FilterOp) -> Result<()> {
+        log::info!("🔍 Filtering array from '{}' with condition {:?}", op.source, op.condition);
+
+        let source = self.get_var(&op.source)?;
+        let mut current = source;
+
+        for key in &op.path {
+            current = current
+                .get(key)
+                .ok_or_else(|| anyhow!("Path segment '{}' not found in '{}'", key, op.source))?;
+        }
+
+        let array = current
+            .as_array()
+            .ok_or_else(|| anyhow!("Source '{}' is not an array", op.source))?;
+
+        let filter_value = match &op.condition.value {
+            FilterValue::String(s) => Value::String(s.clone()),
+            FilterValue::Number(n) => {
+                Value::Number(serde_json::Number::from_f64(*n).unwrap_or(serde_json::Number::from(0)))
+            }
+            FilterValue::Bool(b) => Value::Bool(*b),
+        };
+
+        let filtered: Vec<Value> = array
+            .iter()
+            .filter(|item| {
+                let field_value = match item.get(&op.condition.field) {
+                    Some(v) => v,
+                    None => return false,
+                };
+
+                match op.condition.op.as_str() {
+                    "==" => field_value == &filter_value,
+                    "!=" => field_value != &filter_value,
+                    ">" => {
+                        match (field_value.as_f64(), filter_value.as_f64()) {
+                            (Some(a), Some(b)) => a > b,
+                            _ => false,
+                        }
+                    }
+                    "<" => {
+                        match (field_value.as_f64(), filter_value.as_f64()) {
+                            (Some(a), Some(b)) => a < b,
+                            _ => false,
+                        }
+                    }
+                    ">=" => {
+                        match (field_value.as_f64(), filter_value.as_f64()) {
+                            (Some(a), Some(b)) => a >= b,
+                            _ => false,
+                        }
+                    }
+                    "<=" => {
+                        match (field_value.as_f64(), filter_value.as_f64()) {
+                            (Some(a), Some(b)) => a <= b,
+                            _ => false,
+                        }
+                    }
+                    _ => false,
+                }
+            })
+            .cloned()
+            .collect();
+
+        log::info!("✅ Filtered {} items to {} items", array.len(), filtered.len());
+        log::info!("📤 Saved as: '{}'", op.save_as);
+
+        self.vars.insert(op.save_as.clone(), Value::Array(filtered));
         Ok(())
     }
 
@@ -460,31 +765,44 @@ impl Executor {
                 }
                 Ok(false)
             }
+            Condition::Variable(var) => {
+                let value = self.get_var(var)?;
+                value.as_bool().ok_or_else(|| anyhow!("Variable '{}' is not a boolean", var))
+            }
         }
     }
 
-    pub fn evaluate_binary(&mut self, binary: &BinaryCondition) -> Result<bool> {
+    fn evaluate_binary(&mut self, binary: &BinaryCondition) -> Result<bool> {
         let left = self.resolve_number(&binary.left)?;
 
         let right = match &binary.right {
             RightValue::Variable(var) => {
                 let var_name = var.strip_prefix('$').ok_or_else(|| {
-                    anyhow!(
-                        "Variable references in conditions must use '$' prefix: {}",
-                        var
-                    )
+                    anyhow!("Variable references in conditions must use '$' prefix: {}", var)
                 })?;
                 self.resolve_number(var_name)?
             }
             RightValue::Number(num) => *num,
         };
 
+        // Fix: Resolve modifier value if present
         let right_modified = if let Some(modifier) = &binary.modifier {
+            // Resolve the modifier value (could be number or variable)
+            let modifier_value = match &modifier.value {
+                ModifierValue::Number(num) => *num,
+                ModifierValue::Variable(var) => {
+                    let var_name = var.strip_prefix('$').ok_or_else(|| {
+                        anyhow!("Variable reference must start with '$': {}", var)
+                    })?;
+                    self.resolve_number(var_name)?
+                }
+            };
+            
             match modifier.op.as_str() {
-                "*" => right * modifier.value,
-                "/" => right / modifier.value,
-                "+" => right + modifier.value,
-                "-" => right - modifier.value,
+                "*" => right * modifier_value,
+                "/" => right / modifier_value,
+                "+" => right + modifier_value,
+                "-" => right - modifier_value,
                 _ => {
                     return Err(anyhow!(
                         "Unknown condition modifier operator '{}'",
@@ -531,7 +849,7 @@ impl Executor {
         ))
     }
 
-    pub fn get_var(&self, name: &str) -> Result<&Value> {
+    fn get_var(&self, name: &str) -> Result<&Value> {
         self.vars
             .get(name)
             .ok_or_else(|| anyhow!("Variable '{}' not found", name))

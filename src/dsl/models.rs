@@ -23,7 +23,8 @@ pub enum Step {
     Field(FieldOp),
     Aggregate(AggregateOp),
     Compute(ComputeOp),
-    If(IfStep),  // Only conditional primitive
+    If(IfStep),
+    Filter(FilterOp),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,16 +88,27 @@ pub struct IfStep {
     pub save_output_as: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FilterOp {
+    pub id: Option<String>,
+    pub description: Option<String>,
+    pub source: String,
+    pub path: Vec<String>,
+    pub condition: FilterCondition,
+    pub save_as: String,
+}
+
 // ============================================================================
 // Condition Types
 // ============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
+#[serde(untagged)]
 pub enum Condition {
     Binary(BinaryCondition),
     And(AndCondition),
     Or(OrCondition),
+    Variable(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -127,7 +139,29 @@ pub enum RightValue {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Modifier {
     pub op: String,
-    pub value: f64,
+    pub value: ModifierValue,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ModifierValue {
+    Number(f64),
+    Variable(String),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FilterCondition {
+    pub field: String,
+    pub op: String,
+    pub value: FilterValue,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FilterValue {
+    String(String),
+    Number(f64),
+    Bool(bool),
 }
 
 // ============================================================================
