@@ -1,4 +1,5 @@
 use super::types::AppState;
+use crate::llm::{LlmClient, SYSTEM_PROMPT};
 use crate::cli::kraken::{
     cancel_paper_order, execute_cli_command, get_assets, get_balance, get_paper_orders, get_status,
     get_ticker, place_paper_order, reset_paper_account,
@@ -91,8 +92,16 @@ pub async fn handle_client_message(state: &Arc<AppState>, client_id: &str, messa
             handle_get_strategy(state, client_id, &parsed).await;
         }
 
+        Some("update_strategy") => {
+            handle_update_strategy(state, client_id, &parsed).await;
+        }
+
         Some("get_execution_history") => {
             handle_get_execution_history(state, client_id, &parsed).await;
+        }
+
+        Some("generate_strategy") => {
+            handle_generate_strategy(state, client_id, &parsed).await;
         }
 
         Some(unknown) => {
@@ -717,12 +726,21 @@ async fn handle_remove_strategy(
 
 async fn handle_list_strategies(state: &Arc<AppState>, client_id: &str) {
     let strategies = state.scheduler.list_strategies().await;
+    
+    // Get full strategy objects for each
+    let mut full_strategies = Vec::new();
+    for name in strategies {
+        if let Some(strategy) = state.scheduler.get_strategy(&name).await {
+            full_strategies.push(strategy);
+        }
+    }
+    
     state
         .send_to_client(
             client_id,
             serde_json::json!({
                 "type": "strategy_list",
-                "strategies": strategies
+                "strategies": full_strategies
             })
             .to_string(),
         )
@@ -825,6 +843,116 @@ async fn handle_get_strategy(state: &Arc<AppState>, client_id: &str, parsed: &se
     }
 }
 
+async fn handle_update_strategy(
+    state: &Arc<AppState>,
+    client_id: &str,
+    parsed: &serde_json::Value,
+) {
+    let name = match parsed.get("name").and_then(|v| v.as_str()) {
+        Some(n) => n,
+        None => {
+            state
+                .send_to_client(
+                    client_id,
+                    serde_json::json!({
+                        "type": "error",
+                        "message": "Missing 'name' field"
+                    })
+                    .to_string(),
+                )
+                .await;
+            return;
+        }
+    };
+
+    let strategy_json = match parsed.get("strategy") {
+        Some(s) => s,
+        None => {
+            state
+                .send_to_client(
+                    client_id,
+                    serde_json::json!({
+                        "type": "error",
+                        "message": "Missing 'strategy' field"
+                    })
+                    .to_string(),
+                )
+                .await;
+            return;
+        }
+    };
+
+    let strategy: Result<Strategy, _> = serde_json::from_value(strategy_json.clone());
+    let strategy = match strategy {
+        Ok(s) => s,
+        Err(e) => {
+            state
+                .send_to_client(
+                    client_id,
+                    serde_json::json!({
+                        "type": "error",
+                        "message": format!("Invalid strategy JSON: {}", e)
+                    })
+                    .to_string(),
+                )
+                .await;
+            return;
+        }
+    };
+
+    // If name changed, first verify new name doesn't already exist
+    if name != strategy.name {
+        if let Some(existing) = state.scheduler.get_strategy(&strategy.name).await {
+            state
+                .send_to_client(
+                    client_id,
+                    serde_json::json!({
+                        "type": "error",
+                        "message": format!("Strategy with name '{}' already exists", strategy.name)
+                    })
+                    .to_string(),
+                )
+                .await;
+            return;
+        }
+    }
+
+    // Remove old strategy from scheduler (doesn't delete from DB)
+    if let Err(e) = state.scheduler.remove_strategy(name).await {
+        // If strategy doesn't exist, that's fine - continue
+        log::warn!("Failed to remove old strategy '{}': {}", name, e);
+    }
+
+    // Add updated strategy (this saves to DB and starts scheduler)
+    match state.scheduler.add_strategy(strategy.clone()).await {
+        Ok(_) => {
+            state
+                .send_to_client(
+                    client_id,
+                    serde_json::json!({
+                        "type": "strategy_updated",
+                        "old_name": name,
+                        "strategy": strategy
+                    })
+                    .to_string(),
+                )
+                .await;
+        }
+        Err(e) => {
+            state
+                .send_to_client(
+                    client_id,
+                    serde_json::json!({
+                        "type": "error",
+                        "message": format!("Failed to add updated strategy: {}", e)
+                    })
+                    .to_string(),
+                )
+                .await;
+        }
+    }
+}
+
 async fn handle_get_execution_history(
     state: &Arc<AppState>,
     client_id: &str,
@@ -849,22 +977,12 @@ async fn handle_get_execution_history(
 
     let limit = parsed.get("limit").and_then(|v| v.as_i64()).unwrap_or(100) as i32;
 
-    println!("\n========== EXECUTION HISTORY REQUEST ==========");
-    println!("Strategy name: '{}'", strategy_name);
-    println!("Limit: {}", limit);
-    println!("============================================\n");
-
     let log_repo = ExecutionLogRepository::new(state.pool.clone());
     match log_repo
         .get_grouped_executions(strategy_name, Some(limit))
         .await
     {
         Ok(executions) => {
-            println!(
-                "✅ Found {} grouped executions for '{}'",
-                executions.len(),
-                strategy_name
-            );
             state
                 .send_to_client(
                     client_id,
@@ -878,22 +996,125 @@ async fn handle_get_execution_history(
                 .await;
         }
         Err(e) => {
-            println!("❌ Error: {}", e);
             log::error!(
                 "Failed to get execution history for {}: {}",
                 strategy_name,
                 e
             );
+            // Return empty history instead of error
             state
                 .send_to_client(
                     client_id,
                     serde_json::json!({
-                        "type": "error",
-                        "message": format!("Failed to get execution history: {}", e)
+                        "type": "execution_history",
+                        "strategy_name": strategy_name,
+                        "executions": []
                     })
                     .to_string(),
                 )
                 .await;
         }
     }
+}
+
+async fn handle_generate_strategy(
+    state: &Arc<AppState>,
+    client_id: &str,
+    parsed: &serde_json::Value,
+) {
+    let description = match parsed.get("description").and_then(|v| v.as_str()) {
+        Some(desc) => desc,
+        None => {
+            state.send_to_client(
+                client_id,
+                serde_json::json!({
+                    "type": "error",
+                    "message": "Missing 'description' field"
+                }).to_string(),
+            ).await;
+            return;
+        }
+    };
+
+    let llm_config = match state.llm_config.as_ref() {
+        Some(cfg) => cfg,
+        None => {
+            state.send_to_client(
+                client_id,
+                serde_json::json!({
+                    "type": "error",
+                    "message": "LLM not configured. Set LLM_PROVIDER, LLM_API_KEY environment variables."
+                }).to_string(),
+            ).await;
+            return;
+        }
+    };
+
+    let llm_client = LlmClient::new(llm_config.clone(), SYSTEM_PROMPT.to_string());
+
+    state.send_to_client(
+        client_id,
+        serde_json::json!({
+            "type": "strategy_generating",
+            "description": description
+        }).to_string(),
+    ).await;
+
+    let state_clone = state.clone();
+    let client_id_clone = client_id.to_string();
+    let description_owned = description.to_string();
+
+    tokio::spawn(async move {
+        match llm_client.generate_strategy(&description_owned).await {
+            Ok(strategy_json) => {
+                match serde_json::from_str::<crate::dsl::Strategy>(&strategy_json) {
+                    Ok(strategy) => {
+                        // Save to database and scheduler
+                        match state_clone.scheduler.add_strategy(strategy.clone()).await {
+                            Ok(_) => {
+                                let _ = state_clone.send_to_client(
+                                    &client_id_clone,
+                                    serde_json::json!({
+                                        "type": "strategy_generated_and_added",
+                                        "strategy": strategy,
+                                        "raw_json": strategy_json,
+                                        "message": format!("Strategy '{}' has been created and activated", strategy.name)
+                                    }).to_string(),
+                                ).await;
+                            }
+                            Err(e) => {
+                                let _ = state_clone.send_to_client(
+                                    &client_id_clone,
+                                    serde_json::json!({
+                                        "type": "error",
+                                        "message": format!("Strategy generated but failed to save: {}", e),
+                                        "strategy": strategy,
+                                        "raw_json": strategy_json
+                                    }).to_string(),
+                                ).await;
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let _ = state_clone.send_to_client(
+                            &client_id_clone,
+                            serde_json::json!({
+                                "type": "error",
+                                "message": format!("Generated invalid strategy JSON: {}\n\nRaw output:\n{}", e, strategy_json)
+                            }).to_string(),
+                        ).await;
+                    }
+                }
+            }
+            Err(e) => {
+                let _ = state_clone.send_to_client(
+                    &client_id_clone,
+                    serde_json::json!({
+                        "type": "error",
+                        "message": format!("LLM generation failed: {}", e)
+                    }).to_string(),
+                ).await;
+            }
+        }
+    });
 }

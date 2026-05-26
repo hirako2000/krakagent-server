@@ -3,6 +3,7 @@ use std::sync::Arc;
 use tokio::sync::{broadcast, Mutex, mpsc};
 use tokio_tungstenite::tungstenite::Message;
 use crate::dsl::StrategyScheduler;
+use crate::llm::LlmConfig;
 use sqlx::sqlite::SqlitePool;
 
 pub type ClientMap = Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Message>>>>;
@@ -12,11 +13,12 @@ pub struct AppState {
     clients: ClientMap,
     pub scheduler: Arc<StrategyScheduler>,
     pub event_tx: Arc<broadcast::Sender<String>>,
-    pub pool: SqlitePool,  // Added for database access in handlers
+    pub pool: SqlitePool,
+    pub llm_config: Option<LlmConfig>,
 }
 
 impl AppState {
-    pub async fn new(pool: SqlitePool) -> Self {
+    pub async fn new(pool: SqlitePool, llm_config: Option<LlmConfig>) -> Self {
         let (tx, _) = broadcast::channel(100);
         let event_tx = Arc::new(tx);
         
@@ -25,6 +27,7 @@ impl AppState {
             scheduler: Arc::new(StrategyScheduler::new(pool.clone(), event_tx.clone()).await),
             event_tx,
             pool,
+            llm_config,
         }
     }
     

@@ -22,8 +22,12 @@ async fn main() -> Result<(), anyhow::Error> {
     let strategy_repo = Arc::new(StrategyRepository::new(pool.clone()));
     let log_service = ExecutionLogService::new(pool.clone(), strategy_repo);
     
-    // Create AppState with database pool
-    let state = Arc::new(AppState::new(pool).await);
+    // Create llm config
+    let llm_config = config.llm_config();
+
+
+    // Create AppState with database pool and llm
+    let state = Arc::new(AppState::new(pool, llm_config).await);
     
     // Start execution log service (listens to broadcast events)
     log_service.start_listening(state.event_tx.clone()).await;

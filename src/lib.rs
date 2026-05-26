@@ -2,7 +2,8 @@ pub mod config;
 pub mod cli;
 pub mod server;
 pub mod dsl;
-pub mod db;  // Add this line
+pub mod db;
+pub mod llm;
 
 // Export specific items needed for testing
 pub use server::AppState;
