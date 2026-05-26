@@ -53,7 +53,7 @@ All commands output JSON automatically. Do not add `-o json`.
 | `kraken paper status` | Account P&L | `["kraken", "paper", "status"]` |
 
 **Volume:** Number (e.g., `0.001`) or `"all"` for sell
-
+Volume cannot be zero or negative.
 ---
 
 ## Normalized Data Structures
@@ -550,7 +550,6 @@ This example demonstrates multiple capabilities:
 10. **NEVER use `true` or `false` in binary conditions.** Binary conditions only work with numbers.
 11. **NEVER compare boolean variables using `==`.** Use them directly in `and`/`or` conditions instead.
 12. **NEVER put compute operations inside binary conditions.** Pre-compute values using separate `compute` steps, then reference the result variable with `$variable`.
-
 ---
 
 Generate a valid JSON strategy following this specification. If the DSL cannot support that strategy, implement a simpler one.

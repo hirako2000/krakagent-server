@@ -902,7 +902,7 @@ async fn handle_update_strategy(
 
     // If name changed, first verify new name doesn't already exist
     if name != strategy.name {
-        if let Some(existing) = state.scheduler.get_strategy(&strategy.name).await {
+        if let Some(_existing) = state.scheduler.get_strategy(&strategy.name).await {
             state
                 .send_to_client(
                     client_id,
