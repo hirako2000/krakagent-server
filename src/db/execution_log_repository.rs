@@ -1,7 +1,7 @@
 use anyhow::Result;
 use chrono::Utc;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::{Row, SqlitePool};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -142,7 +142,7 @@ impl ExecutionLogRepository {
         strategy_name: &str,
         limit: Option<i32>,
     ) -> Result<Vec<GroupedExecution>> {
-        let limit_val = limit.unwrap_or(50);
+        let limit_val = limit.unwrap_or(100);
 
         let rows = sqlx::query(
             "SELECT execution_id, MIN(created_at) as start_time
@@ -235,6 +235,16 @@ impl ExecutionLogRepository {
                 let event_values: Vec<Value> = events
                     .iter()
                     .map(|e| {
+                        if let Some(ref raw_data) = e.raw_data {
+                            if let Ok(mut full_event) = serde_json::from_str::<Value>(raw_data) {
+                                // Ensure showDetails property exists for UI
+                                if !full_event.as_object().unwrap().contains_key("showDetails") {
+                                    full_event.as_object_mut().unwrap().insert("showDetails".to_string(), json!(false));
+                                }
+                                return full_event;
+                            }
+                        }
+                        // Fallback to constructing from fields if raw_data is missing
                         serde_json::json!({
                             "type": e.type_,
                             "step_type": e.step_type,
@@ -245,10 +255,12 @@ impl ExecutionLogRepository {
                             "error": e.error,
                             "duration_ms": e.duration_ms,
                             "timestamp": e.created_at,
-                            "strategy": e.strategy_name
+                            "strategy": e.strategy_name,
+                            "showDetails": false
                         })
                     })
                     .collect();
+
 
                 grouped.push(GroupedExecution {
                     execution_id: execution_id.clone(),

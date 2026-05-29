@@ -72,7 +72,7 @@ impl LlmClient {
                 {"role": "user", "content": prompt}
             ],
             "temperature": 0.2,
-            "max_tokens": 4096
+            "max_tokens": 16384
         });
 
         // Add JSON response format for providers that support it
@@ -122,7 +122,7 @@ impl LlmClient {
             .header("Content-Type", "application/json")
             .json(&json!({
                 "model": self.config.model,
-                "max_tokens": 4096,
+                "max_tokens": 16384,
                 "temperature": 0.2,
                 "system": self.system_prompt,
                 "messages": [

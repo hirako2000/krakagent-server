@@ -19,7 +19,7 @@ pub struct AppState {
 
 impl AppState {
     pub async fn new(pool: SqlitePool, llm_config: Option<LlmConfig>) -> Self {
-        let (tx, _) = broadcast::channel(100);
+        let (tx, _) = broadcast::channel(10000);
         let event_tx = Arc::new(tx);
         
         Self {

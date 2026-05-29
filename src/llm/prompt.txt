@@ -68,17 +68,45 @@ Volume cannot be zero or negative.
 ```
 
 ### OHLC Output
-```json
+
+Each candle contains: `timestamp`, `open`, `high`, `low`, `close`, `vwap`, `volume`, `trades`.
+
+
 {
   "pair": "BTCUSD",
   "interval": 60,
   "candles": {
-    "current": {"close": 77715.7, "volume": 26.89},
-    "previous": {"close": 77581.4},
-    "all": [{"close": 77715.7}, {"close": 77581.4}, ...]
+    "current": {
+      "close": 77715.7,
+      "volume": 26.89,
+      "high": 77800.0,
+      "low": 77650.0,
+      "open": 77680.0
+    },
+    "previous": {
+      "close": 77581.4,
+      "volume": 22.34,
+      "high": 77650.0,
+      "low": 77500.0,
+      "open": 77550.0
+    },
+    "all": [
+      {"close": 77715.7, "volume": 26.89, "high": 77800.0, "low": 77650.0},
+      {"close": 77581.4, "volume": 22.34, "high": 77650.0, "low": 77500.0}
+    ]
   }
 }
-```
+
+**Accessing candle data:**
+- `candles.current.volume` - Current candle volume
+- `candles.previous.volume` - Previous candle volume  
+- `candles.all[0].volume` - First candle volume
+- `candles.all[1].close` - Second candle close price
+
+Use `aggregate` on `ohlc` to compute averages over all candles:
+
+{"type": "aggregate", "source": "ohlc", "field": "volume", "agg": "avg", "save_as": "avg_volume"}
+
 
 ### Balance Output
 ```json
@@ -99,6 +127,26 @@ Volume cannot be zero or negative.
   ]
 }
 ```
+
+### Orders Output
+```json
+{
+  "count": 2,
+  "mode": "paper",
+  "open_orders": [
+    {
+      "id": "PAPER-001",
+      "pair": "BTCUSD",
+      "side": "buy",
+      "type": "limit",
+      "volume": 0.001,
+      "price": 50000.0,
+      "reserved_amount": 50.0,
+      "reserved_asset": "USD",
+      "created_at": "2026-01-01T00:00:00Z"
+    }
+  ]
+}
 
 ---
 
@@ -278,9 +326,21 @@ Volume cannot be zero or negative.
 {"type": "if", "condition": "btc_position > 0", "save_output_as": "has_position"}
 ```
 
-### 8. filter - Filter array by condition
+**Negating a condition:**
+
+To check the opposite of a comparison, create a new boolean variable with the inverted condition:
 
 ```json
+{
+  "type": "if",
+  "condition": {"left": "btc_position", "op": "<=", "right": 0.02},
+  "save_output_as": "position_ok"
+}
+Then use position_ok directly in and/or conditions. Never use not or compare booleans with false.
+
+### 8. filter - Filter array by condition
+
+
 {
   "type": "filter",
   "description": "Get only buy trades",
@@ -293,7 +353,6 @@ Volume cannot be zero or negative.
   },
   "save_as": "buy_trades"
 }
-```
 
 ```json
 {
@@ -308,7 +367,6 @@ Volume cannot be zero or negative.
   },
   "save_as": "high_value_trades"
 }
-```
 
 **Filter operators:** `==`, `!=`, `>`, `<`, `>=`, `<=`
 
@@ -316,7 +374,7 @@ Volume cannot be zero or negative.
 
 ---
 
-## Condition Field Usage - CRITICAL
+## Condition Field Usage
 
 **`condition` in `command` steps:** Must be a variable name (string) that contains a boolean value.
 
@@ -550,6 +608,7 @@ This example demonstrates multiple capabilities:
 10. **NEVER use `true` or `false` in binary conditions.** Binary conditions only work with numbers.
 11. **NEVER compare boolean variables using `==`.** Use them directly in `and`/`or` conditions instead.
 12. **NEVER put compute operations inside binary conditions.** Pre-compute values using separate `compute` steps, then reference the result variable with `$variable`.
+13. **NEVER buy or sell a negative volume, the buy and sell commands takes positive volumes.
 ---
 
 Generate a valid JSON strategy following this specification. If the DSL cannot support that strategy, implement a simpler one.

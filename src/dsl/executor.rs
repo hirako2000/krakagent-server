@@ -72,7 +72,8 @@ impl Executor {
                 "step_index": step_index,
                 "total_steps": total_steps,
                 "description": step_desc,
-                "timestamp": chrono::Utc::now().to_rfc3339()
+                "timestamp": chrono::Utc::now().to_rfc3339(),
+                "step": step
             }));
 
             log::info!("--- Step {}/{}: {} ---", step_index, total_steps, step_desc);
@@ -81,9 +82,11 @@ impl Executor {
             let duration = step_start.elapsed().as_millis();
 
             match result {
-                Ok(_) => {
+                Ok(Some(executed)) => {
+                    let outcome = if executed { "success" } else { "skipped" };
                     self.broadcast(&json!({
                         "type": "step_complete",
+                        "outcome": outcome,
                         "step_type": step_type,
                         "strategy": strategy.name,
                         "step_index": step_index,
@@ -91,12 +94,35 @@ impl Executor {
                         "description": step_desc,
                         "status": "success",
                         "duration_ms": duration,
-                        "timestamp": chrono::Utc::now().to_rfc3339()
+                        "timestamp": chrono::Utc::now().to_rfc3339(),
+                        "step": step
+                    }));
+                    if executed {
+                        log::info!("✅ Step executed successfully");
+                    } else {
+                        log::info!("⏭️ Step skipped");
+                    }
+                }
+                Ok(None) => {
+                    // Should not happen
+                    self.broadcast(&json!({
+                        "type": "step_complete",
+                        "outcome": "success",
+                        "step_type": step_type,
+                        "strategy": strategy.name,
+                        "step_index": step_index,
+                        "total_steps": total_steps,
+                        "description": step_desc,
+                        "status": "success",
+                        "duration_ms": duration,
+                        "timestamp": chrono::Utc::now().to_rfc3339(),
+                        "step": step
                     }));
                 }
                 Err(e) => {
                     self.broadcast(&json!({
                         "type": "step_complete",
+                        "outcome": "error",
                         "step_type": step_type,
                         "strategy": strategy.name,
                         "step_index": step_index,
@@ -105,8 +131,10 @@ impl Executor {
                         "status": "error",
                         "error": e.to_string(),
                         "duration_ms": duration,
-                        "timestamp": chrono::Utc::now().to_rfc3339()
+                        "timestamp": chrono::Utc::now().to_rfc3339(),
+                        "step": step
                     }));
+                    log::error!("❌ Step failed: {}", e);
                     return Err(e);
                 }
             }
@@ -177,20 +205,44 @@ impl Executor {
         }
     }
 
-    fn execute_step(&mut self, step: &Step) -> Result<()> {
+    fn execute_step(&mut self, step: &Step) -> Result<Option<bool>> {
         match step {
-            Step::Command(cmd) => self.execute_command(cmd),
-            Step::First(op) => self.execute_first(op),
-            Step::Last(op) => self.execute_last(op),
-            Step::Field(op) => self.execute_field(op),
-            Step::Aggregate(op) => self.execute_aggregate(op),
-            Step::Compute(op) => self.execute_compute(op),
-            Step::If(if_step) => self.execute_if(if_step),
-            Step::Filter(op) => self.execute_filter(op),
+            Step::Command(cmd) => {
+                let executed = self.execute_command(cmd)?;
+                Ok(Some(executed))  // Some(true) = executed, Some(false) = skipped
+            }
+            Step::First(op) => {
+                self.execute_first(op)?;
+                Ok(Some(true))
+            }
+            Step::Last(op) => {
+                self.execute_last(op)?;
+                Ok(Some(true))
+            }
+            Step::Field(op) => {
+                self.execute_field(op)?;
+                Ok(Some(true))
+            }
+            Step::Aggregate(op) => {
+                self.execute_aggregate(op)?;
+                Ok(Some(true))
+            }
+            Step::Compute(op) => {
+                self.execute_compute(op)?;
+                Ok(Some(true))
+            }
+            Step::If(if_step) => {
+                self.execute_if(if_step)?;
+                Ok(Some(true))
+            }
+            Step::Filter(op) => {
+                self.execute_filter(op)?;
+                Ok(Some(true))
+            }
         }
     }
 
-    fn execute_command(&mut self, cmd: &CommandStep) -> Result<()> {
+    fn execute_command(&mut self, cmd: &CommandStep) -> Result<bool> {
         if let Some(condition_var) = &cmd.condition {
             let condition_value = self.get_var(condition_var)?;
             let should_execute = condition_value.as_bool().unwrap_or(false);
@@ -201,7 +253,7 @@ impl Executor {
                     cmd.description.as_deref().unwrap_or("unknown"),
                     condition_var
                 );
-                return Ok(());
+                return Ok(false);
             }
             log::info!(
                 "✅ Condition '{}' is true, executing command",
@@ -227,7 +279,7 @@ impl Executor {
                 log::info!("📤 Output saved to variable: '{}'", cmd.save_output_as);
 
                 self.vars.insert(cmd.save_output_as.clone(), normalized);
-                Ok(())
+                Ok(true)
             }
             Err(e) => {
                 log::error!("❌ Command failed: {}", e);
@@ -502,10 +554,13 @@ impl Executor {
             .as_array()
             .ok_or_else(|| anyhow!("Source '{}' is not an array", op.source))?;
 
-        let first = array
-            .first()
-            .ok_or_else(|| anyhow!("Array '{}' is empty", op.source))?;
+        if array.is_empty() {
+            log::info!("⚠️ Array '{}' is empty, saving null", op.source);
+            self.vars.insert(op.save_as.clone(), Value::Null);
+            return Ok(());
+        }
 
+        let first = array.first().unwrap();
         log::info!("✅ First element: {}", first);
         log::info!("📤 Saved as: '{}'", op.save_as);
 
@@ -521,10 +576,13 @@ impl Executor {
             .as_array()
             .ok_or_else(|| anyhow!("Source '{}' is not an array", op.source))?;
 
-        let last = array
-            .last()
-            .ok_or_else(|| anyhow!("Array '{}' is empty", op.source))?;
+        if array.is_empty() {
+            log::info!("⚠️ Array '{}' is empty, saving null", op.source);
+            self.vars.insert(op.save_as.clone(), Value::Null);
+            return Ok(());
+        }
 
+        let last = array.last().unwrap();
         log::info!("✅ Last element: {}", last);
         log::info!("📤 Saved as: '{}'", op.save_as);
 
@@ -773,54 +831,84 @@ impl Executor {
     }
 
     fn evaluate_binary(&mut self, binary: &BinaryCondition) -> Result<bool> {
-        let left = self.resolve_number(&binary.left)?;
-
-        let right = match &binary.right {
+        let left = self.get_var(&binary.left)?;
+        let right_value = match &binary.right {
             RightValue::Variable(var) => {
                 let var_name = var.strip_prefix('$').ok_or_else(|| {
                     anyhow!("Variable references in conditions must use '$' prefix: {}", var)
                 })?;
-                self.resolve_number(var_name)?
+                self.get_var(var_name)?
             }
-            RightValue::Number(num) => *num,
+            RightValue::Number(num) => &Value::Number(serde_json::Number::from_f64(*num).unwrap_or(serde_json::Number::from(0))),
         };
 
-        // Fix: Resolve modifier value if present
+        // Handle null comparisons
+        match (left, right_value) {
+            (Value::Null, Value::Null) => {
+                return Ok(match binary.op.as_str() {
+                    "==" => true,
+                    "!=" => false,
+                    _ => false,
+                });
+            }
+            (Value::Null, _) => {
+                return Ok(match binary.op.as_str() {
+                    "==" => false,
+                    "!=" => true,
+                    _ => false,
+                });
+            }
+            (_, Value::Null) => {
+                return Ok(match binary.op.as_str() {
+                    "==" => false,
+                    "!=" => true,
+                    _ => false,
+                });
+            }
+            _ => {}
+        }
+
+        // Convert to numbers for comparison
+        let left_num = left.as_f64().ok_or_else(|| {
+            anyhow!("Left value must be a number or numeric string, got {:?}", left)
+        })?;
+
+        let right_num = right_value.as_f64().ok_or_else(|| {
+            anyhow!("Right value must be a number, got {:?}", right_value)
+        })?;
+
+        // Apply modifier if present
         let right_modified = if let Some(modifier) = &binary.modifier {
-            // Resolve the modifier value (could be number or variable)
             let modifier_value = match &modifier.value {
                 ModifierValue::Number(num) => *num,
                 ModifierValue::Variable(var) => {
                     let var_name = var.strip_prefix('$').ok_or_else(|| {
                         anyhow!("Variable reference must start with '$': {}", var)
                     })?;
-                    self.resolve_number(var_name)?
+                    let val = self.get_var(var_name)?;
+                    val.as_f64().ok_or_else(|| {
+                        anyhow!("Modifier variable '{}' must be a number, got {:?}", var_name, val)
+                    })?
                 }
             };
-            
             match modifier.op.as_str() {
-                "*" => right * modifier_value,
-                "/" => right / modifier_value,
-                "+" => right + modifier_value,
-                "-" => right - modifier_value,
-                _ => {
-                    return Err(anyhow!(
-                        "Unknown condition modifier operator '{}'",
-                        modifier.op
-                    ));
-                }
+                "*" => right_num * modifier_value,
+                "/" => right_num / modifier_value,
+                "+" => right_num + modifier_value,
+                "-" => right_num - modifier_value,
+                _ => return Err(anyhow!("Unknown condition modifier operator '{}'", modifier.op)),
             }
         } else {
-            right
+            right_num
         };
 
         match binary.op.as_str() {
-            "==" => Ok(left == right_modified),
-            "!=" => Ok(left != right_modified),
-            ">" => Ok(left > right_modified),
-            "<" => Ok(left < right_modified),
-            ">=" => Ok(left >= right_modified),
-            "<=" => Ok(left <= right_modified),
+            "==" => Ok(left_num == right_modified),
+            "!=" => Ok(left_num != right_modified),
+            ">" => Ok(left_num > right_modified),
+            "<" => Ok(left_num < right_modified),
+            ">=" => Ok(left_num >= right_modified),
+            "<=" => Ok(left_num <= right_modified),
             _ => Err(anyhow!("Unknown logical operator '{}'", binary.op)),
         }
     }
