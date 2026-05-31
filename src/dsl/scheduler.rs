@@ -67,11 +67,11 @@ impl StrategyScheduler {
             strategy.name, schedule_str
         );
 
-        // Save to database first (this creates the UUID)
+        // to database first (this creates the UUID)
         let strategy_id = self.repository.save(&strategy).await?;
         println!("[DEBUG] Strategy saved with ID: {}", strategy_id);
 
-        // Add to in-memory store
+        // in-memory store
         {
             let mut store = self.store.lock().await;
             store
@@ -193,6 +193,8 @@ impl StrategyScheduler {
 
     pub async fn remove_strategy(&self, name: &str) -> Result<()> {
         // First find the strategy by name to get its ID
+        // FIXME: this is not robust as can have dupe names
+        // prevent duplicate names, or always use UUID
         if let Some(stored) = self.repository.find_by_name(name).await? {
             // Soft delete from database
             self.repository.soft_delete(&stored.id).await?;

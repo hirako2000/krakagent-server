@@ -15,7 +15,6 @@ pub async fn create_pool(database_url: &str) -> Result<SqlitePool> {
         // tests do that. prod creates a file.
         "sqlite::memory:".to_string()
     } else {
-        // For file-based databases, use absolute path
         let current_dir = std::env::current_dir()?;
         let db_path = current_dir.join(database_url);
         let db_path_str = db_path.to_str().unwrap();

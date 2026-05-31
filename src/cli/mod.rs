@@ -1,6 +1,6 @@
 pub mod kraken;
 
-// Re-export all functions for easy access
+// Re-export all functions
 pub use kraken::{
     get_ticker, 
     get_balance, 

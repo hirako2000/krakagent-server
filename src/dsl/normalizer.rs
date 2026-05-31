@@ -48,11 +48,9 @@ pub fn normalize_ohlc_response(raw: Value, requested_pair: &str, interval_minute
         return Ok(json!({
             "pair": requested_pair,
             "interval": interval_minutes,
-            "candles": {
-                "current": null,
-                "previous": null,
-                "all": []
-            }
+            "current": null,
+            "previous": null,
+            "all": []
         }));
     }
     
@@ -84,11 +82,9 @@ pub fn normalize_ohlc_response(raw: Value, requested_pair: &str, interval_minute
     Ok(json!({
         "pair": requested_pair,
         "interval": interval_minutes,
-        "candles": {
-            "current": current,
-            "previous": previous,
-            "all": normalized_candles
-        }
+        "current": current,
+        "previous": previous,
+        "all": normalized_candles
     }))
 }
 

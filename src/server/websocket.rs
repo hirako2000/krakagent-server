@@ -39,7 +39,6 @@ impl WebSocketServer {
         state.add_client(client_id.clone(), tx).await;
         log::info!("Client {} connected", client_id);
         
-        // Send welcome message
         let welcome = serde_json::json!({
             "type": "connected",
             "client_id": client_id,

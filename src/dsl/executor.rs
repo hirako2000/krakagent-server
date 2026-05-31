@@ -1,17 +1,12 @@
 use super::models::*;
+use crate::dsl::normalizer::{normalize_ohlc_response, normalize_ticker_response};
+use crate::dsl::time_parser::{parse_interval_to_minutes, parse_since_to_timestamp};
 use anyhow::{Result, anyhow};
-use chrono::{Duration, Utc};
-use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::process::Command;
 use std::sync::Arc;
 use tokio::sync::broadcast;
-
-lazy_static::lazy_static! {
-    static ref INTERVAL_PATTERN: Regex = Regex::new(r"^(\d+)([hmd]?)$").unwrap();
-    static ref SINCE_PATTERN: Regex = Regex::new(r"^-(\d+)([hmd])$").unwrap();
-}
 
 pub struct Executor {
     vars: HashMap<String, Value>,
@@ -84,6 +79,12 @@ impl Executor {
             match result {
                 Ok(Some(executed)) => {
                     let outcome = if executed { "success" } else { "skipped" };
+
+                    let result_value = if let Some(var_name) = Self::get_output_variable(step) {
+                        self.vars.get(var_name).cloned()
+                    } else {
+                        None
+                    };
                     self.broadcast(&json!({
                         "type": "step_complete",
                         "outcome": outcome,
@@ -95,7 +96,8 @@ impl Executor {
                         "status": "success",
                         "duration_ms": duration,
                         "timestamp": chrono::Utc::now().to_rfc3339(),
-                        "step": step
+                        "step": step,
+                        "result": result_value
                     }));
                     if executed {
                         log::info!("✅ Step executed successfully");
@@ -104,7 +106,6 @@ impl Executor {
                     }
                 }
                 Ok(None) => {
-                    // Should not happen
                     self.broadcast(&json!({
                         "type": "step_complete",
                         "outcome": "success",
@@ -155,12 +156,77 @@ impl Executor {
         Ok(())
     }
 
+    fn get_output_variable(step: &Step) -> Option<&str> {
+        match step {
+            Step::If(if_step) => Some(&if_step.save_output_as),
+            Step::Price(op) => Some(&op.save_as),
+            Step::Balance(op) => Some(&op.save_as),
+            Step::Candles(op) => Some(&op.save_as),
+            Step::Trades(op) => Some(&op.save_as),
+            Step::Orders(op) => Some(&op.save_as),
+            Step::Buy(op) => Some(&op.save_output_as),
+            Step::Sell(op) => Some(&op.save_output_as),
+            Step::LimitBuy(op) => Some(&op.save_output_as),
+            Step::LimitSell(op) => Some(&op.save_output_as),
+            Step::CancelAllOrders(op) => Some(&op.save_output_as),
+            Step::First(op) => Some(&op.save_as),
+            Step::Last(op) => Some(&op.save_as),
+            Step::Field(op) => Some(&op.save_as),
+            Step::Aggregate(op) => Some(&op.save_as),
+            Step::Compute(op) => Some(&op.save_as),
+            Step::Filter(op) => Some(&op.save_as),
+            Step::IsEmpty(op) => Some(&op.save_as),
+            _ => None,
+        }
+    }
+
     fn get_step_description(&self, step: &Step) -> String {
         match step {
             Step::Command(cmd) => cmd
                 .description
                 .clone()
                 .unwrap_or_else(|| format!("Execute command: {:?}", cmd.command)),
+            Step::Price(op) => op
+                .description
+                .clone()
+                .unwrap_or_else(|| format!("Get price for {}", op.pair)),
+            Step::Candles(op) => op
+                .description
+                .clone()
+                .unwrap_or_else(|| format!("Get candles for {}", op.pair)),
+            Step::Balance(op) => op
+                .description
+                .clone()
+                .unwrap_or_else(|| format!("Get balance for {}", op.asset)),
+            Step::Trades(op) => op
+                .description
+                .clone()
+                .unwrap_or_else(|| "Get trade history".to_string()),
+            Step::Orders(op) => op
+                .description
+                .clone()
+                .unwrap_or_else(|| "Get open orders".to_string()),
+            Step::Buy(op) => op
+                .description
+                .clone()
+                .unwrap_or_else(|| format!("Buy operation for {}", op.pair)), // Fixed line
+            Step::Sell(op) => op.description.clone().unwrap_or_else(|| "Sell".to_string()),
+            Step::LimitBuy(op) => op
+                .description
+                .clone()
+                .unwrap_or_else(|| format!("Limit buy {} at price", op.pair)),
+            Step::LimitSell(op) => op
+                .description
+                .clone()
+                .unwrap_or_else(|| format!("Limit sell {} at price", op.pair)),
+            Step::CancelAllOrders(op) => op
+                .description
+                .clone()
+                .unwrap_or_else(|| format!("Cancel all orders for {}", op.pair)),
+            Step::IsEmpty(op) => op
+                .description
+                .clone()
+                .unwrap_or_else(|| format!("Check if '{}' is empty", op.source)),
             Step::First(op) => op
                 .description
                 .clone()
@@ -187,7 +253,10 @@ impl Executor {
                 format!("Check condition and save to '{}'", if_step.save_output_as)
             }),
             Step::Filter(op) => op.description.clone().unwrap_or_else(|| {
-                format!("Filter array from '{}' where {} {} {:?}", op.source, op.condition.field, op.condition.op, op.condition.value)
+                format!(
+                    "Filter array from '{}' where {} {} {:?}",
+                    op.source, op.condition.field, op.condition.op, op.condition.value
+                )
             }),
         }
     }
@@ -195,6 +264,17 @@ impl Executor {
     fn get_step_type(&self, step: &Step) -> String {
         match step {
             Step::Command(_) => "command".to_string(),
+            Step::Price(_) => "price".to_string(),
+            Step::Candles(_) => "candles".to_string(),
+            Step::Balance(_) => "balance".to_string(),
+            Step::Trades(_) => "trades".to_string(),
+            Step::Orders(_) => "orders".to_string(),
+            Step::Buy(_) => "buy".to_string(),
+            Step::Sell(_) => "sell".to_string(),
+            Step::LimitBuy(_) => "limit_buy".to_string(),
+            Step::LimitSell(_) => "limit_sell".to_string(),
+            Step::CancelAllOrders(_) => "cancel_all_orders".to_string(),
+            Step::IsEmpty(_) => "is_empty".to_string(),
             Step::First(_) => "first".to_string(),
             Step::Last(_) => "last".to_string(),
             Step::Field(_) => "field".to_string(),
@@ -209,7 +289,107 @@ impl Executor {
         match step {
             Step::Command(cmd) => {
                 let executed = self.execute_command(cmd)?;
-                Ok(Some(executed))  // Some(true) = executed, Some(false) = skipped
+                Ok(Some(executed))
+            }
+            Step::Price(op) => {
+                self.execute_price(op)?;
+                Ok(Some(true))
+            }
+            Step::Candles(op) => {
+                self.execute_candles(op)?;
+                Ok(Some(true))
+            }
+            Step::Balance(op) => {
+                self.execute_balance(op)?;
+                Ok(Some(true))
+            }
+            Step::Trades(op) => {
+                self.execute_trades(op)?;
+                Ok(Some(true))
+            }
+            Step::Orders(op) => {
+                self.execute_orders(op)?;
+                Ok(Some(true))
+            }
+            Step::Buy(op) => {
+                let should_execute = if let Some(ref cond) = op.condition {
+                    let cond_value = self.get_var(cond)?;
+                    cond_value.as_bool().unwrap_or(false)
+                } else {
+                    true
+                };
+
+                if !should_execute {
+                    log::info!("⏭️ Skipping buy (condition false)");
+                    return Ok(Some(false));
+                }
+
+                self.execute_buy(op)?;
+                Ok(Some(true))
+            }
+            Step::Sell(op) => {
+                let should_execute = if let Some(ref cond) = op.condition {
+                    let cond_value = self.get_var(cond)?;
+                    cond_value.as_bool().unwrap_or(false)
+                } else {
+                    true
+                };
+
+                if !should_execute {
+                    log::info!("⏭️ Skipping sell (condition false)");
+                    return Ok(Some(false));
+                }
+
+                self.execute_sell(op)?;
+                Ok(Some(true))
+            }
+            Step::LimitBuy(op) => {
+                let should_execute = if let Some(ref cond) = op.condition {
+                    let cond_value = self.get_var(cond)?;
+                    cond_value.as_bool().unwrap_or(false)
+                } else {
+                    true
+                };
+
+                if !should_execute {
+                    log::info!("⏭️ Skipping limit buy (condition false)");
+                    return Ok(Some(false));
+                }
+
+                self.execute_limit_buy(op)?;
+                Ok(Some(true))
+            }
+            Step::LimitSell(op) => {
+                let should_execute = if let Some(ref cond) = op.condition {
+                    let cond_value = self.get_var(cond)?;
+                    cond_value.as_bool().unwrap_or(false)
+                } else {
+                    true
+                };
+
+                if !should_execute {
+                    log::info!("⏭️ Skipping limit sell (condition false)");
+                    return Ok(Some(false));
+                }
+
+                self.execute_limit_sell(op)?;
+                Ok(Some(true))
+            }
+            Step::CancelAllOrders(op) => {
+                let should_execute = if let Some(ref cond) = op.condition {
+                    let cond_value = self.get_var(cond)?;
+                    cond_value.as_bool().unwrap_or(false)
+                } else {
+                    true
+                };
+
+                if !should_execute {
+                    log::info!("⏭️ Skipping cancel all orders (condition false)");
+                    return Ok(Some(false));
+                }
+
+                self.execute_cancel_all_orders(op)?;
+                Ok(Some(true))
             }
             Step::First(op) => {
                 self.execute_first(op)?;
@@ -237,6 +417,10 @@ impl Executor {
             }
             Step::Filter(op) => {
                 self.execute_filter(op)?;
+                Ok(Some(true))
+            }
+            Step::IsEmpty(op) => {
+                self.execute_is_empty(op)?;
                 Ok(Some(true))
             }
         }
@@ -322,7 +506,7 @@ impl Executor {
 
             if arg == "--interval" && i + 1 < args.len() {
                 let interval_value = &args[i + 1];
-                let parsed = Self::parse_interval_to_minutes(interval_value)?;
+                let parsed = parse_interval_to_minutes(interval_value)?;
                 processed.push(arg.clone());
                 processed.push(parsed.to_string());
                 i += 2;
@@ -331,7 +515,7 @@ impl Executor {
 
             if arg == "--since" && i + 1 < args.len() {
                 let since_value = &args[i + 1];
-                let parsed = Self::parse_since_to_timestamp(since_value)?;
+                let parsed = parse_since_to_timestamp(since_value)?;
                 processed.push(arg.clone());
                 processed.push(parsed.to_string());
                 i += 2;
@@ -345,47 +529,6 @@ impl Executor {
         Ok(processed)
     }
 
-    fn parse_interval_to_minutes(interval: &str) -> Result<u64> {
-        let captures = INTERVAL_PATTERN.captures(interval).ok_or_else(|| {
-            anyhow!(
-                "Invalid interval format: '{}'. Expected e.g., '60', '1h', '1d'",
-                interval
-            )
-        })?;
-
-        let value: u64 = captures[1].parse()?;
-        let unit = captures.get(2).map(|m| m.as_str()).unwrap_or("");
-
-        match unit {
-            "" | "m" => Ok(value),
-            "h" => Ok(value * 60),
-            "d" => Ok(value * 1440),
-            _ => Err(anyhow!("Unknown interval unit: '{}'", unit)),
-        }
-    }
-
-    fn parse_since_to_timestamp(since: &str) -> Result<i64> {
-        let captures = SINCE_PATTERN.captures(since).ok_or_else(|| {
-            anyhow!(
-                "Invalid since format: '{}'. Expected e.g., '-50d', '-1h', '-30m'",
-                since
-            )
-        })?;
-
-        let value: i64 = captures[1].parse()?;
-        let unit = &captures[2];
-
-        let now = Utc::now();
-        let duration = match unit {
-            "m" => Duration::minutes(value),
-            "h" => Duration::hours(value),
-            "d" => Duration::days(value),
-            _ => return Err(anyhow!("Unknown since unit: '{}'", unit)),
-        };
-
-        Ok((now - duration).timestamp())
-    }
-
     fn normalize_response(&self, output: Value, command: &[String]) -> Value {
         if command.len() < 2 {
             return output;
@@ -394,7 +537,7 @@ impl Executor {
         match command[1].as_str() {
             "ticker" => {
                 if command.len() >= 3 {
-                    self.normalize_ticker_response(output, &command[2])
+                    normalize_ticker_response(output, &command[2])
                 } else {
                     output
                 }
@@ -403,7 +546,13 @@ impl Executor {
                 if command.len() >= 3 {
                     let pair = &command[2];
                     let interval = self.extract_interval_from_command(command).unwrap_or(60);
-                    self.normalize_ohlc_response(output, pair, interval)
+                    match normalize_ohlc_response(output, pair, interval) {
+                        Ok(normalized) => normalized,
+                        Err(e) => {
+                            log::error!("Failed to normalize OHLC response: {}", e);
+                            json!({ "error": e.to_string() })
+                        }
+                    }
                 } else {
                     output
                 }
@@ -412,106 +561,10 @@ impl Executor {
         }
     }
 
-    fn normalize_ticker_response(&self, raw: Value, requested_pair: &str) -> Value {
-        let pair_key = match raw.as_object().and_then(|obj| obj.keys().next()) {
-            Some(key) => key,
-            None => return raw,
-        };
-
-        let ticker_data = match raw.get(pair_key) {
-            Some(data) => data,
-            None => return raw,
-        };
-
-        let price = ticker_data
-            .get("c")
-            .and_then(|c| c.as_array())
-            .and_then(|arr| arr.first())
-            .and_then(|v| v.as_str())
-            .and_then(|s| s.parse::<f64>().ok());
-
-        let volume = ticker_data
-            .get("c")
-            .and_then(|c| c.as_array())
-            .and_then(|arr| arr.get(1))
-            .and_then(|v| v.as_str())
-            .and_then(|s| s.parse::<f64>().ok());
-
-        json!({
-            "pair": requested_pair,
-            "price": price,
-            "volume": volume,
-        })
-    }
-
-    fn normalize_ohlc_response(
-        &self,
-        raw: Value,
-        requested_pair: &str,
-        interval_minutes: u64,
-    ) -> Value {
-        let pair_key = match raw.as_object().and_then(|obj| obj.keys().next()) {
-            Some(key) => key,
-            None => return raw,
-        };
-
-        let candles_array = match raw.get(pair_key).and_then(|v| v.as_array()) {
-            Some(arr) => arr,
-            None => return raw,
-        };
-
-        if candles_array.is_empty() {
-            return json!({
-                "pair": requested_pair,
-                "interval": interval_minutes,
-                "candles": {
-                    "current": null,
-                    "previous": null,
-                    "all": []
-                }
-            });
-        }
-
-        let mut normalized_candles = Vec::new();
-
-        for candle in candles_array {
-            if let Value::Array(values) = candle {
-                if values.len() >= 8 {
-                    let candle_obj = json!({
-                        "timestamp": values[0].as_i64().or_else(|| values[0].as_str().and_then(|s| s.parse().ok())),
-                        "open": values[1].as_str().and_then(|s| s.parse::<f64>().ok()),
-                        "high": values[2].as_str().and_then(|s| s.parse::<f64>().ok()),
-                        "low": values[3].as_str().and_then(|s| s.parse::<f64>().ok()),
-                        "close": values[4].as_str().and_then(|s| s.parse::<f64>().ok()),
-                        "vwap": values[5].as_str().and_then(|s| s.parse::<f64>().ok()),
-                        "volume": values[6].as_str().and_then(|s| s.parse::<f64>().ok()),
-                        "trades": values[7].as_i64().or_else(|| values[7].as_str().and_then(|s| s.parse().ok())),
-                    });
-                    normalized_candles.push(candle_obj);
-                }
-            }
-        }
-
-        normalized_candles.reverse();
-
-        let current = normalized_candles.first().cloned();
-        let previous = normalized_candles.get(1).cloned();
-
-        json!({
-            "pair": requested_pair,
-            "interval": interval_minutes,
-            "candles": {
-                "current": current,
-                "previous": previous,
-                "all": normalized_candles
-            }
-        })
-    }
-
     fn extract_interval_from_command(&self, command: &[String]) -> Option<u64> {
         for i in 0..command.len().saturating_sub(1) {
             if command[i] == "--interval" {
-                if let Ok(parsed) = Self::parse_interval_to_minutes(&command[i + 1]) {
+                if let Ok(parsed) = parse_interval_to_minutes(&command[i + 1]) {
                     return Some(parsed);
                 }
             }
@@ -544,6 +597,337 @@ impl Executor {
             .map_err(|e| anyhow!("Failed to parse JSON output: {}\nOutput was: {}", e, stdout))?;
 
         Ok(json)
+    }
+
+    fn execute_price(&mut self, op: &PriceOp) -> Result<()> {
+        log::info!("💰 Getting price for {}", op.pair);
+
+        let result = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current()
+                .block_on(async { crate::cli::kraken::get_ticker(&op.pair, Some("json")).await })
+        })?;
+
+        let normalized = normalize_ticker_response(result, &op.pair);
+        let price = normalized
+            .get("price")
+            .ok_or_else(|| anyhow!("Failed to extract price from ticker response"))?;
+
+        log::info!("✅ Price: {}", price);
+        log::info!("📤 Saved as: '{}'", op.save_as);
+
+        self.vars.insert(op.save_as.clone(), price.clone());
+        Ok(())
+    }
+
+    fn execute_candles(&mut self, op: &CandlesOp) -> Result<()> {
+        log::info!(
+            "📊 Fetching candles for {} interval {}",
+            op.pair,
+            op.interval
+        );
+
+        let interval_minutes = parse_interval_to_minutes(&op.interval)?;
+
+        let since_timestamp = if let Some(since) = &op.since {
+            if since.starts_with('-') {
+                let timestamp = parse_since_to_timestamp(since)?;
+                timestamp.to_string()
+            } else {
+                since.clone()
+            }
+        } else {
+            let default_timestamp = (chrono::Utc::now() - chrono::Duration::hours(1)).timestamp();
+            default_timestamp.to_string()
+        };
+
+        log::info!("📊 Since timestamp: {}", since_timestamp);
+
+        let result = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async {
+                crate::cli::kraken::get_ohlc(
+                    &op.pair,
+                    interval_minutes,
+                    &since_timestamp,
+                    Some("json"),
+                )
+                .await
+            })
+        })?;
+
+        let normalized = normalize_ohlc_response(result, &op.pair, interval_minutes)?;
+
+        log::info!("✅ Candles saved as: '{}'", op.save_as);
+
+        self.vars.insert(op.save_as.clone(), normalized);
+        Ok(())
+    }
+
+    fn execute_balance(&mut self, op: &BalanceOp) -> Result<()> {
+        log::info!("💰 Getting balance for {}", op.asset);
+
+        let result = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current()
+                .block_on(async { crate::cli::kraken::get_balance(Some("json")).await })
+        })?;
+
+        let balance = result
+            .get("balances")
+            .and_then(|b| b.get(&op.asset))
+            .and_then(|asset| asset.get("available"))
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+
+        log::info!("✅ Balance for {}: {}", op.asset, balance);
+        log::info!("📤 Saved as: '{}'", op.save_as);
+
+        self.vars.insert(op.save_as.clone(), json!(balance));
+        Ok(())
+    }
+
+    fn execute_trades(&mut self, op: &TradesOp) -> Result<()> {
+        log::info!("📜 Fetching trade history");
+
+        let result = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current()
+                .block_on(async { crate::cli::kraken::get_paper_history(Some("json")).await })
+        })?;
+
+        let trades = result.get("trades").cloned().unwrap_or(json!([]));
+
+        log::info!("✅ Trades saved as: '{}'", op.save_as);
+
+        self.vars.insert(op.save_as.clone(), trades);
+        Ok(())
+    }
+
+    fn execute_orders(&mut self, op: &OrdersOp) -> Result<()> {
+        log::info!("📋 Fetching open orders");
+
+        let result = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current()
+                .block_on(async { crate::cli::kraken::get_paper_orders(Some("json")).await })
+        })?;
+
+        let orders = result.get("open_orders").cloned().unwrap_or(json!([]));
+
+        log::info!("✅ Orders saved as: '{}'", op.save_as);
+
+        self.vars.insert(op.save_as.clone(), orders);
+        Ok(())
+    }
+
+    fn resolve_amount(&self, amount: &Amount) -> Result<f64> {
+        match amount {
+            Amount::Number(n) => Ok(*n),
+            Amount::Variable(var) => {
+                let var_name = var.strip_prefix('$').ok_or_else(|| {
+                    anyhow::anyhow!("Variable reference must start with '$': {}", var)
+                })?;
+                let val = self.get_var(var_name)?;
+                val.as_f64().ok_or_else(|| {
+                    anyhow::anyhow!("Variable '{}' must be a number, got {:?}", var_name, val)
+                })
+            }
+        }
+    }
+
+    fn resolve_sell_amount(&self, amount: &SellAmount) -> Result<Option<f64>> {
+        match amount {
+            SellAmount::All(_) => Ok(None),
+            SellAmount::Number(n) => Ok(Some(*n)),
+            SellAmount::Variable(var) => {
+                let var_name = var.strip_prefix('$').ok_or_else(|| {
+                    anyhow::anyhow!("Variable reference must start with '$': {}", var)
+                })?;
+                let val = self.get_var(var_name)?;
+                Ok(Some(val.as_f64().ok_or_else(|| {
+                    anyhow::anyhow!("Variable '{}' must be a number, got {:?}", var_name, val)
+                })?))
+            }
+        }
+    }
+
+    fn execute_buy(&mut self, op: &BuyOp) -> Result<bool> {
+        let amount_usd = self.resolve_amount(&op.amount_usd)?;
+
+        log::info!("🟢 Buying {} USD of {}", amount_usd, op.pair);
+
+        let price_result = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current()
+                .block_on(async { crate::cli::kraken::get_ticker(&op.pair, Some("json")).await })
+        })?;
+
+        let normalized = normalize_ticker_response(price_result, &op.pair);
+        let price: f64 = normalized
+            .get("price")
+            .and_then(|p| p.as_f64())
+            .unwrap_or(0.0);
+
+        if price <= 0.0 {
+            return Err(anyhow!("Failed to get valid price for {}", op.pair));
+        }
+
+        let volume = amount_usd / price;
+
+        log::info!("📊 Current price: {}, Volume: {}", price, volume);
+
+        let result = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async {
+                crate::cli::kraken::place_paper_order(
+                    "buy",
+                    &op.pair,
+                    volume,
+                    "market",
+                    None,
+                    Some("json"),
+                )
+                .await
+            })
+        })?;
+
+        self.vars.insert(op.save_output_as.clone(), result);
+        Ok(true)
+    }
+
+    fn execute_sell(&mut self, op: &SellOp) -> Result<bool> {
+        let asset = op.pair.trim_end_matches("USD").to_string();
+
+        let volume = match self.resolve_sell_amount(&op.amount)? {
+            Some(amount) => amount,
+            None => {
+                let balance_result = tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current()
+                        .block_on(async { crate::cli::kraken::get_balance(Some("json")).await })
+                })?;
+
+                balance_result
+                    .get("balances")
+                    .and_then(|b| b.get(&asset))
+                    .and_then(|asset_data| asset_data.get("total"))
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.0)
+            }
+        };
+
+        if volume <= 0.0 {
+            log::info!("⏭️ No position to sell, skipping");
+            return Ok(false);
+        }
+
+        log::info!("🔴 Selling {} of {}", volume, op.pair);
+
+        let result = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async {
+                crate::cli::kraken::place_paper_order(
+                    "sell",
+                    &op.pair,
+                    volume,
+                    "market",
+                    None,
+                    Some("json"),
+                )
+                .await
+            })
+        })?;
+
+        self.vars.insert(op.save_output_as.clone(), result);
+        Ok(true)
+    }
+
+    fn execute_limit_buy(&mut self, op: &LimitBuyOp) -> Result<bool> {
+        let price_str = self.expand_string(&op.price)?;
+        let price = price_str.parse::<f64>()?;
+
+        let volume = if let Some(amount_usd) = &op.amount_usd {
+            let usd_amount = self.resolve_amount(amount_usd)?;
+            usd_amount / price
+        } else if let Some(amount) = &op.amount {
+            self.resolve_amount(amount)?
+        } else {
+            return Err(anyhow!(
+                "Either amount or amount_usd must be specified for limit buy"
+            ));
+        };
+
+        log::info!("🟢 Placing limit buy: {} {} at {}", volume, op.pair, price);
+
+        let result = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async {
+                crate::cli::kraken::place_paper_order(
+                    "buy",
+                    &op.pair,
+                    volume,
+                    "limit",
+                    Some(price),
+                    Some("json"),
+                )
+                .await
+            })
+        })?;
+
+        self.vars.insert(op.save_output_as.clone(), result);
+        Ok(true)
+    }
+
+    fn execute_limit_sell(&mut self, op: &LimitSellOp) -> Result<bool> {
+        let price_str = self.expand_string(&op.price)?;
+        let price = price_str.parse::<f64>()?;
+
+        let volume = if let Some(amount_usd) = &op.amount_usd {
+            let usd_amount = self.resolve_amount(amount_usd)?;
+            usd_amount / price
+        } else if let Some(amount) = &op.amount {
+            self.resolve_amount(amount)?
+        } else {
+            return Err(anyhow!(
+                "Either amount or amount_usd must be specified for limit sell"
+            ));
+        };
+
+        log::info!("🔴 Placing limit sell: {} {} at {}", volume, op.pair, price);
+
+        let result = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async {
+                crate::cli::kraken::place_paper_order(
+                    "sell",
+                    &op.pair,
+                    volume,
+                    "limit",
+                    Some(price),
+                    Some("json"),
+                )
+                .await
+            })
+        })?;
+
+        self.vars.insert(op.save_output_as.clone(), result);
+        Ok(true)
+    }
+
+    fn execute_cancel_all_orders(&mut self, op: &CancelAllOrdersOp) -> Result<bool> {
+        log::info!("❌ Cancelling all orders for {}", op.pair);
+
+        let result = tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current()
+                .block_on(async { crate::cli::kraken::cancel_all_paper_orders(Some("json")).await })
+        })?;
+
+        self.vars.insert(op.save_output_as.clone(), result);
+        Ok(true)
+    }
+
+    fn expand_string(&self, s: &str) -> Result<String> {
+        if s.starts_with('$') {
+            let var_name = &s[1..];
+            let val = self.get_var(var_name)?;
+            Ok(match val {
+                Value::Number(n) => n.to_string(),
+                Value::String(s) => s.clone(),
+                _ => val.to_string(),
+            })
+        } else {
+            Ok(s.to_string())
+        }
     }
 
     fn execute_first(&mut self, op: &FirstOp) -> Result<()> {
@@ -591,23 +975,27 @@ impl Executor {
     }
 
     fn execute_field(&mut self, op: &FieldOp) -> Result<()> {
-        log::info!(
-            "🔍 Extracting field from '{}' with path: {:?}",
-            op.source,
-            op.path
-        );
-
         let source = self.get_var(&op.source)?;
         let mut current = source;
 
         for key in &op.path {
-            current = current
-                .get(key)
-                .ok_or_else(|| anyhow!("Path segment '{}' not found in '{}'", key, op.source))?;
+            // can be field/object
+            if let Some(obj) = current.as_object() {
+                current = obj
+                    .get(key)
+                    .ok_or_else(|| anyhow!("Path segment '{}' not found in '{}'", key, op.source))?;
+            } 
+            // or array, index if key parses to usize
+            else if let Some(arr) = current.as_array() {
+                let idx = key.parse::<usize>()
+                    .map_err(|_| anyhow!("Cannot index array with non-numeric key '{}'", key))?;
+                current = arr.get(idx)
+                    .ok_or_else(|| anyhow!("Array index {} out of bounds", idx))?;
+            }
+            else {
+                return Err(anyhow!("Cannot navigate into {:?} with key '{}'", current, key));
+            }
         }
-
-        log::info!("✅ Extracted value: {}", current);
-        log::info!("📤 Saved as: '{}'", op.save_as);
 
         self.vars.insert(op.save_as.clone(), current.clone());
         Ok(())
@@ -622,17 +1010,27 @@ impl Executor {
         );
 
         let source = self.get_var(&op.source)?;
+        let mut current = source;
 
-        let array = if let Some(candles) = source.get("candles") {
-            candles
-                .get("all")
-                .and_then(|v| v.as_array())
-                .ok_or_else(|| anyhow!("Source '{}' has no 'candles.all' array", op.source))?
+        let array_path = if op.path.is_empty() && op.source == "candles" {
+            vec!["all".to_string()]
         } else {
-            source
-                .as_array()
-                .ok_or_else(|| anyhow!("Source '{}' is not an array", op.source))?
+            op.path.clone()
         };
+
+        for key in &array_path {
+            current = current
+                .get(key)
+                .ok_or_else(|| anyhow!("Path segment '{}' not found in '{}'", key, op.source))?;
+        }
+
+        let array = current.as_array().ok_or_else(|| {
+            anyhow!(
+                "Source '{}' is not an array after path {:?}",
+                op.source,
+                array_path
+            )
+        })?;
 
         let values: Vec<f64> = array
             .iter()
@@ -680,9 +1078,9 @@ impl Executor {
         let modifier_value = match &op.modifier.value {
             ModifierValue::Number(num) => *num,
             ModifierValue::Variable(var) => {
-                let var_name = var.strip_prefix('$').ok_or_else(|| {
-                    anyhow!("Variable reference must start with '$': {}", var)
-                })?;
+                let var_name = var
+                    .strip_prefix('$')
+                    .ok_or_else(|| anyhow!("Variable reference must start with '$': {}", var))?;
                 self.resolve_number(var_name)?
             }
         };
@@ -733,7 +1131,11 @@ impl Executor {
     }
 
     fn execute_filter(&mut self, op: &FilterOp) -> Result<()> {
-        log::info!("🔍 Filtering array from '{}' with condition {:?}", op.source, op.condition);
+        log::info!(
+            "🔍 Filtering array from '{}' with condition {:?}",
+            op.source,
+            op.condition
+        );
 
         let source = self.get_var(&op.source)?;
         let mut current = source;
@@ -750,9 +1152,9 @@ impl Executor {
 
         let filter_value = match &op.condition.value {
             FilterValue::String(s) => Value::String(s.clone()),
-            FilterValue::Number(n) => {
-                Value::Number(serde_json::Number::from_f64(*n).unwrap_or(serde_json::Number::from(0)))
-            }
+            FilterValue::Number(n) => Value::Number(
+                serde_json::Number::from_f64(*n).unwrap_or(serde_json::Number::from(0)),
+            ),
             FilterValue::Bool(b) => Value::Bool(*b),
         };
 
@@ -767,37 +1169,33 @@ impl Executor {
                 match op.condition.op.as_str() {
                     "==" => field_value == &filter_value,
                     "!=" => field_value != &filter_value,
-                    ">" => {
-                        match (field_value.as_f64(), filter_value.as_f64()) {
-                            (Some(a), Some(b)) => a > b,
-                            _ => false,
-                        }
-                    }
-                    "<" => {
-                        match (field_value.as_f64(), filter_value.as_f64()) {
-                            (Some(a), Some(b)) => a < b,
-                            _ => false,
-                        }
-                    }
-                    ">=" => {
-                        match (field_value.as_f64(), filter_value.as_f64()) {
-                            (Some(a), Some(b)) => a >= b,
-                            _ => false,
-                        }
-                    }
-                    "<=" => {
-                        match (field_value.as_f64(), filter_value.as_f64()) {
-                            (Some(a), Some(b)) => a <= b,
-                            _ => false,
-                        }
-                    }
+                    ">" => match (field_value.as_f64(), filter_value.as_f64()) {
+                        (Some(a), Some(b)) => a > b,
+                        _ => false,
+                    },
+                    "<" => match (field_value.as_f64(), filter_value.as_f64()) {
+                        (Some(a), Some(b)) => a < b,
+                        _ => false,
+                    },
+                    ">=" => match (field_value.as_f64(), filter_value.as_f64()) {
+                        (Some(a), Some(b)) => a >= b,
+                        _ => false,
+                    },
+                    "<=" => match (field_value.as_f64(), filter_value.as_f64()) {
+                        (Some(a), Some(b)) => a <= b,
+                        _ => false,
+                    },
                     _ => false,
                 }
             })
             .cloned()
             .collect();
 
-        log::info!("✅ Filtered {} items to {} items", array.len(), filtered.len());
+        log::info!(
+            "✅ Filtered {} items to {} items",
+            array.len(),
+            filtered.len()
+        );
         log::info!("📤 Saved as: '{}'", op.save_as);
 
         self.vars.insert(op.save_as.clone(), Value::Array(filtered));
@@ -823,11 +1221,27 @@ impl Executor {
                 }
                 Ok(false)
             }
+            Condition::Not(not) => Ok(!self.evaluate_condition(&not.condition)?),
             Condition::Variable(var) => {
                 let value = self.get_var(var)?;
-                value.as_bool().ok_or_else(|| anyhow!("Variable '{}' is not a boolean", var))
+                value
+                    .as_bool()
+                    .ok_or_else(|| anyhow!("Variable '{}' is not a boolean", var))
             }
         }
+    }
+
+    fn execute_is_empty(&mut self, op: &IsEmptyOp) -> Result<()> {
+        let source = self.get_var(&op.source)?;
+        let is_empty = match source {
+            Value::Array(arr) => arr.is_empty(),
+            Value::Null => true,
+            _ => false,
+        };
+        log::info!("✅ Array '{}' is empty: {}", op.source, is_empty);
+        log::info!("📤 Saved as: '{}'", op.save_as);
+        self.vars.insert(op.save_as.clone(), Value::Bool(is_empty));
+        Ok(())
     }
 
     fn evaluate_binary(&mut self, binary: &BinaryCondition) -> Result<bool> {
@@ -835,14 +1249,18 @@ impl Executor {
         let right_value = match &binary.right {
             RightValue::Variable(var) => {
                 let var_name = var.strip_prefix('$').ok_or_else(|| {
-                    anyhow!("Variable references in conditions must use '$' prefix: {}", var)
+                    anyhow!(
+                        "Variable references in conditions must use '$' prefix: {}",
+                        var
+                    )
                 })?;
                 self.get_var(var_name)?
             }
-            RightValue::Number(num) => &Value::Number(serde_json::Number::from_f64(*num).unwrap_or(serde_json::Number::from(0))),
+            RightValue::Number(num) => &Value::Number(
+                serde_json::Number::from_f64(*num).unwrap_or(serde_json::Number::from(0)),
+            ),
         };
 
-        // Handle null comparisons
         match (left, right_value) {
             (Value::Null, Value::Null) => {
                 return Ok(match binary.op.as_str() {
@@ -868,16 +1286,17 @@ impl Executor {
             _ => {}
         }
 
-        // Convert to numbers for comparison
         let left_num = left.as_f64().ok_or_else(|| {
-            anyhow!("Left value must be a number or numeric string, got {:?}", left)
+            anyhow!(
+                "Left value must be a number or numeric string, got {:?}",
+                left
+            )
         })?;
 
-        let right_num = right_value.as_f64().ok_or_else(|| {
-            anyhow!("Right value must be a number, got {:?}", right_value)
-        })?;
+        let right_num = right_value
+            .as_f64()
+            .ok_or_else(|| anyhow!("Right value must be a number, got {:?}", right_value))?;
 
-        // Apply modifier if present
         let right_modified = if let Some(modifier) = &binary.modifier {
             let modifier_value = match &modifier.value {
                 ModifierValue::Number(num) => *num,
@@ -887,7 +1306,11 @@ impl Executor {
                     })?;
                     let val = self.get_var(var_name)?;
                     val.as_f64().ok_or_else(|| {
-                        anyhow!("Modifier variable '{}' must be a number, got {:?}", var_name, val)
+                        anyhow!(
+                            "Modifier variable '{}' must be a number, got {:?}",
+                            var_name,
+                            val
+                        )
                     })?
                 }
             };
@@ -896,7 +1319,12 @@ impl Executor {
                 "/" => right_num / modifier_value,
                 "+" => right_num + modifier_value,
                 "-" => right_num - modifier_value,
-                _ => return Err(anyhow!("Unknown condition modifier operator '{}'", modifier.op)),
+                _ => {
+                    return Err(anyhow!(
+                        "Unknown condition modifier operator '{}'",
+                        modifier.op
+                    ));
+                }
             }
         } else {
             right_num

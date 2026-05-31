@@ -12,8 +12,8 @@ pub struct ExecutionLog {
     pub strategy_id: String,
     pub strategy_name: String,
     pub execution_id: String,
-    pub type_: String,  // Event type: strategy_start, step_complete, strategy_complete
-    pub step_type: Option<String>,  // DSL step type: command, if, compute, etc.
+    pub type_: String,
+    pub step_type: Option<String>,
     pub step_index: Option<i32>,
     pub total_steps: Option<i32>,
     pub description: Option<String>,
@@ -237,7 +237,6 @@ impl ExecutionLogRepository {
                     .map(|e| {
                         if let Some(ref raw_data) = e.raw_data {
                             if let Ok(mut full_event) = serde_json::from_str::<Value>(raw_data) {
-                                // Ensure showDetails property exists for UI
                                 if !full_event.as_object().unwrap().contains_key("showDetails") {
                                     full_event.as_object_mut().unwrap().insert("showDetails".to_string(), json!(false));
                                 }

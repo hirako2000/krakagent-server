@@ -279,7 +279,7 @@ async fn handle_get_assets(state: &Arc<AppState>, client_id: &str, format: Optio
 
 async fn handle_place_order(state: &Arc<AppState>, client_id: &str, parsed: &serde_json::Value) {
     let side = match parsed.get("side").and_then(|v| v.as_str()) {
-        Some(s) => s.to_string(), // Convert to String
+        Some(s) => s.to_string(),
         None => {
             state
                 .send_to_client(
@@ -296,7 +296,7 @@ async fn handle_place_order(state: &Arc<AppState>, client_id: &str, parsed: &ser
     };
 
     let pair = match parsed.get("pair").and_then(|v| v.as_str()) {
-        Some(p) => p.to_string(), // Convert to String
+        Some(p) => p.to_string(),
         None => {
             state
                 .send_to_client(
@@ -333,7 +333,7 @@ async fn handle_place_order(state: &Arc<AppState>, client_id: &str, parsed: &ser
         .get("order_type")
         .and_then(|v| v.as_str())
         .unwrap_or("market")
-        .to_string(); // Convert to String
+        .to_string();
 
     let price = parsed.get("price").and_then(|v| v.as_f64());
 
@@ -609,7 +609,7 @@ async fn handle_cli_command(state: &Arc<AppState>, client_id: &str, parsed: &ser
     });
 }
 
-// DSL Handlers (these remain unchanged from your existing code)
+// DSL Handlers
 async fn handle_add_strategy(state: &Arc<AppState>, client_id: &str, parsed: &serde_json::Value) {
     let strategy_json = match parsed.get("strategy") {
         Some(s) => s,

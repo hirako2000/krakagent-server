@@ -83,7 +83,7 @@ impl LlmClient {
             LlmProvider::DeepSeek => {
                 // DeepSeek supports JSON mode with this format
                 request_body["response_format"] = json!({"type": "json_object"});
-            }
+            } // FIXME: more providers do support it
             _ => {}
         }
 
@@ -109,7 +109,8 @@ impl LlmClient {
     }
 
     async fn call_anthropic(&self, prompt: &str) -> Result<String> {
-        // Anthropic doesn't support JSON mode directly, so we use strong prompting
+        // Anthropic does suppor support JSON mode directly
+        // but this is for non structured output LLM - use prompting reinforcement
         let json_prompt = format!(
             "You MUST respond with ONLY valid JSON. Do not include any explanatory text, markdown formatting, or code blocks. The response must be a single JSON object.\n\n{}",
             prompt

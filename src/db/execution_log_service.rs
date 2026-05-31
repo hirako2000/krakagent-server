@@ -74,7 +74,7 @@ impl ExecutionLogService {
                 .unwrap_or_else(|| Uuid::new_v4().to_string())
         };
 
-        // Get strategy_id from database
+        // Get strategy_id from db
         let strategy_id = if let Ok(Some(stored)) = strategy_repo.find_by_name(strategy_name).await
         {
             stored.id
