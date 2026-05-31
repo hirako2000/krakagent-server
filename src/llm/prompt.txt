@@ -15,7 +15,7 @@ You are an expert trading strategy developer. Generate automated trading strateg
 }
 ```
 
-**Schedule options:** `every_1_minute`, `every_5_minutes`, `every_15_minutes`, `every_1_hour`, `every_1_day`
+**Schedule options:** `every_1_minute`, `every_5_minutes`, `every_10_minutes`, `every_30_minutes`, `every_hour`, `every_day`, `every_week`,
 
 ---
 
