@@ -5,7 +5,7 @@ use tokio::sync::mpsc;
 #[tokio::test]
 async fn test_appstate_new() {
     let pool = db::create_pool(":memory:").await.unwrap();
-    let state = AppState::new(pool).await;
+    let state = AppState::new(pool, None).await;
     let (tx, _rx) = mpsc::unbounded_channel();
     state.add_client("test_client".to_string(), tx).await;
     assert!(true);
@@ -14,7 +14,7 @@ async fn test_appstate_new() {
 #[tokio::test]
 async fn test_add_and_remove_client() {
     let pool = db::create_pool(":memory:").await.unwrap();
-    let state = AppState::new(pool).await;
+    let state = AppState::new(pool, None).await;
     let (tx, _rx) = mpsc::unbounded_channel();
     
     state.add_client("client1".to_string(), tx).await;
@@ -26,7 +26,7 @@ async fn test_add_and_remove_client() {
 #[tokio::test]
 async fn test_send_to_client() {
     let pool = db::create_pool(":memory:").await.unwrap();
-    let state = AppState::new(pool).await;
+    let state = AppState::new(pool, None).await;
     let (tx, mut rx) = mpsc::unbounded_channel();
     
     state.add_client("test_client".to_string(), tx).await;
@@ -39,7 +39,7 @@ async fn test_send_to_client() {
 #[tokio::test]
 async fn test_send_to_nonexistent_client() {
     let pool = db::create_pool(":memory:").await.unwrap();
-    let state = AppState::new(pool).await;
+    let state = AppState::new(pool, None).await;
     
     state.send_to_client("nonexistent", "hello".to_string()).await;
     assert!(true);
@@ -48,7 +48,7 @@ async fn test_send_to_nonexistent_client() {
 #[tokio::test]
 async fn test_broadcast() {
     let pool = db::create_pool(":memory:").await.unwrap();
-    let state = AppState::new(pool).await;
+    let state = AppState::new(pool, None).await;
     let (tx1, mut rx1) = mpsc::unbounded_channel();
     let (tx2, mut rx2) = mpsc::unbounded_channel();
     
@@ -64,7 +64,7 @@ async fn test_broadcast() {
 #[tokio::test]
 async fn test_broadcast_with_no_clients() {
     let pool = db::create_pool(":memory:").await.unwrap();
-    let state = AppState::new(pool).await;
+    let state = AppState::new(pool, None).await;
     
     state.broadcast("broadcast".to_string()).await;
     assert!(true);
@@ -73,7 +73,7 @@ async fn test_broadcast_with_no_clients() {
 #[tokio::test]
 async fn test_multiple_clients_same_id() {
     let pool = db::create_pool(":memory:").await.unwrap();
-    let state = AppState::new(pool).await;
+    let state = AppState::new(pool, None).await;
     let (tx1, _rx1) = mpsc::unbounded_channel();
     let (tx2, _rx2) = mpsc::unbounded_channel();
     

@@ -35,6 +35,21 @@ pub async fn handle_client_message(state: &Arc<AppState>, client_id: &str, messa
             handle_get_ticker(state, client_id, pair, format).await;
         }
 
+        Some("subscribe_ticker") => {
+            let pair = parsed
+                .get("pair")
+                .and_then(|v| v.as_str())
+                .unwrap_or("BTC/USD");
+            handle_subscribe_ticker(state, client_id, pair).await;
+        }
+
+        Some("unsubscribe_ticker") => {
+            let pair = parsed
+                .get("pair")
+                .and_then(|v| v.as_str());
+            handle_unsubscribe_ticker(state, client_id, pair).await;
+        }
+
         Some("get_balance") => {
             let format = parsed.get("format").and_then(|v| v.as_str());
             handle_get_balance(state, client_id, format).await;
@@ -180,6 +195,51 @@ async fn handle_get_ticker(
                     .to_string(),
                 )
                 .await;
+        }
+    }
+}
+
+async fn handle_subscribe_ticker(state: &Arc<AppState>, client_id: &str, pair: &str) {
+    log::info!("Client {} subscribing to ticker {}", client_id, pair);
+    
+    // Add client to subscribers
+    state.subscribe_to_ticker(client_id, pair).await;
+    
+    // Send initial ticker immediately
+    match get_ticker(pair, None).await {
+        Ok(ticker_data) => {
+            state.send_to_client(
+                client_id,
+                serde_json::json!({
+                    "type": "ticker",
+                    "pair": pair,
+                    "data": ticker_data
+                }).to_string(),
+            ).await;
+            log::info!("Sent initial ticker for {} to client {}", pair, client_id);
+        }
+        Err(e) => {
+            log::error!("Failed to get initial ticker for {}: {}", pair, e);
+            state.send_to_client(
+                client_id,
+                serde_json::json!({
+                    "type": "error",
+                    "message": format!("Failed to get ticker for {}: {}", pair, e)
+                }).to_string(),
+            ).await;
+        }
+    }
+}
+
+async fn handle_unsubscribe_ticker(state: &Arc<AppState>, client_id: &str, pair: Option<&str>) {
+    match pair {
+        Some(p) => {
+            log::info!("Client {} unsubscribing from ticker {}", client_id, p);
+            state.unsubscribe_from_ticker(client_id, p).await;
+        }
+        None => {
+            log::info!("Client {} unsubscribing from all tickers", client_id);
+            state.unsubscribe_client_from_all(client_id).await;
         }
     }
 }

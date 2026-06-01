@@ -1,6 +1,6 @@
 use kraken_agent_server::db;
 use kraken_agent_server::db::*;
-use kraken_agent_server::dsl::{Strategy, Step, ComputeOp, Modifier};
+use kraken_agent_server::dsl::{Strategy, Step, ComputeOp, Modifier, ModifierValue};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -16,7 +16,10 @@ fn create_unique_strategy(base_name: &str) -> Strategy {
                 id: None,
                 description: None,
                 source: "price".to_string(),
-                modifier: Modifier { op: "*".to_string(), value: 2.0 },
+                modifier: Modifier { 
+                    op: "*".to_string(), 
+                    value: ModifierValue::Number(2.0) 
+                },
                 save_as: "doubled".to_string(),
             }),
         ],

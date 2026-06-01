@@ -41,6 +41,8 @@ E.g of actions:
 | `get_balance` | `{}` | `balance` |
 | `get_status` | `{}` | `status` |
 
+etc..
+
 ### Server → Client
 
 ```json
@@ -52,7 +54,11 @@ E.g of actions:
 { "type": "error", "message": "..." }
 ```
 
+etc...
+
 ## Architecture
+
+Just a summary
 
 ```
 ┌─────────────────────────────────────────┐
@@ -80,3 +86,15 @@ E.g of actions:
 ```bash
 cargo test
 ```
+
+## Authentication?
+
+To ease demonstration, there is no autentication mechanism.
+
+## Paper only?
+
+Yes. Given this is experimental, no trade are executed using real balances. Paper trading only.
+
+## Futures?
+
+The focus was to get spot trades working. It could expand to future trading.

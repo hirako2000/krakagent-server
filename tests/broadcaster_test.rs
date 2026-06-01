@@ -9,7 +9,7 @@ use tokio::time::Duration;
 #[tokio::test]
 async fn test_broadcaster_sends_messages() {
     let pool = db::create_pool(":memory:").await.unwrap();
-    let state = Arc::new(AppState::new(pool).await);
+    let state = Arc::new(AppState::new(pool, None).await);
     let (tx, mut rx) = mpsc::unbounded_channel();
     state.add_client("test_client".to_string(), tx).await;
     

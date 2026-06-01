@@ -363,7 +363,10 @@ async fn test_strategy_execution_validation() {
                 id: None,
                 description: None,
                 source: "price".to_string(),
-                modifier: Modifier { op: "*".to_string(), value: 2.0 },
+                modifier: Modifier { 
+                    op: "*".to_string(), 
+                    value: ModifierValue::Number(2.0) 
+                },
                 save_as: "result".to_string(),
             }),
         ],
