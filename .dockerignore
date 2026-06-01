@@ -1,0 +1,15 @@
+target/
+.git/
+.gitignore
+*.md
+*.log
+#.env
+.env.local
+.env.production
+Dockerfile
+.dockerignore
+.github/
+tests/
+*.db
+*.db-shm
+*.db-wal

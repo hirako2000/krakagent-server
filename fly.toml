@@ -1,0 +1,29 @@
+app = "kraken-agent-server"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  # Server configuration
+  SERVER_HOST = "0.0.0.0"
+  SERVER_PORT = "8080"
+  TICKER_UPDATE_INTERVAL_SECS = "10"
+  DEFAULT_TICKER_PAIR = "BTC/USD"
+  RUST_LOG = "info"
+
+# WebSocket service configuration
+[[services]]
+  internal_port = 8080
+  protocol = "tcp"
+
+  [[services.ports]]
+    port = 443
+    handlers = ["tls"]
+
+[machines]
+  cpus = 1
+  memory_mb = 256
+  cpu_kind = "performance"
+  auto_stop_machines = false
+  auto_start_machines = true
